@@ -653,6 +653,30 @@ class PageTest(test_server.ServerTest):
         self.return_to_clip("c")
         self.assertIsNone(self.dialog())
 
+    def delete_unfinished_timeline(self, stand_in=""):
+        """Python asks about an unfinished timeline at the first start. The user goes to clip c, opens the overview and deletes it."""
+        unfinished = self.data / "unfinished timelines.json"
+        unfinished.write_text(json.dumps({"clean-of-one": {"project": "one", "original": "timeline-of-one"}}))
+        with (self.code / "select_tool.py").open("a") as code:
+            code.write("\nops.delete_unfinished = lambda *_: None\n" + stand_in)
+        self.show_clip_by_app("one", 2)
+        self.assertEqual(self.dialog(), self.ASK)
+        self.js("setView('grid'); $('#go').click()")
+        self.wait_until(lambda: self.read_log().count("page: reading") == 2, "The page does not read the timeline again")
+        self.assertEqual(unfinished.read_text(), "{}")
+        self.wait_for_timeline("timeline-of-one")
+
+    def test_clip_and_overview_stay_after_the_unfinished_timeline_was_deleted(self):
+        self.delete_unfinished_timeline()
+        self.assertIsNone(self.dialog())
+        self.assertEqual((self.look()["clip"], self.controls()[2:]), ("c", ["Review", True]))
+
+    def test_question_about_a_newer_timeline_still_comes_after_the_unfinished_timeline_was_deleted(self):
+        self.delete_unfinished_timeline("ops.newer_timeline = lambda project, timeline: ops.Timeline('second-of-one')\n")
+        self.wait_until(self.dialog, "The page does not ask")
+        self.assertEqual(self.dialog()[0], "There is a newer timeline")
+        self.assertEqual(self.look()["clip"], "c")
+
     def test_message_about_a_cut_creation_waits_for_another_message(self):
         self.show_clip_by_app("one", 1)
         self.js("tell('The previews were not deleted', ['It went wrong.'])")

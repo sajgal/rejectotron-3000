@@ -504,18 +504,22 @@ async function runCreate(shown) {
 function askAboutUnfinished({ id, name }) {
   const answer = value => api('/api/unfinished', { timeline: id, answer: value });
   const remove = async () => {
+    const asksAboutNewer = dialogs.some(dialog => dialog.title === newerTitle); // That question waits behind this one.
     busy = true; dialogs = []; refresh();
     let report;
     try { await answer('delete'); }
     catch (error) { report = () => tell('The unfinished timeline was not deleted', [error.message]); }
     busy = false;
-    await load(!report && data.timeline === id ? null : data.timeline, report);
+    if (!report && data.timeline === id) return load();
+    await load(data.timeline, report, lastClipId());
+    if (asksAboutNewer && isShown) warnIfOlder(true);
   };
   const keep = () => answer('keep').catch(error => tell('Your answer was not saved', [error.message]));
   tell(`Delete "${name}"?`, ['This clean timeline was never finished. It may still hold rejected clips.', 'Your original timeline did not change.'],
     remove, 'Delete it', 'Keep it', keep);
 }
 
+const newerTitle = 'There is a newer timeline';
 function warnIfOlder(ask) {
   const newer = data.newer;
   $('#older').hidden = !newer;
@@ -524,7 +528,7 @@ function warnIfOlder(ask) {
   $('#older span').textContent = `You are editing an older version. "${newer.name}" is the newest.`;
   $('#older button').textContent = `Open "${newer.name}"`;
   $('#older button').onclick = () => { if (!busy) openNewer(); };
-  if (ask) tell('There is a newer timeline', [`"${name}" is an older version. The newest is "${newer.name}".`,
+  if (ask) tell(newerTitle, [`"${name}" is an older version. The newest is "${newer.name}".`,
     `Answers you give here are saved for "${name}" only.`], openNewer, `Open "${newer.name}"`, 'Edit older version');
 }
 
