@@ -111,7 +111,7 @@ With Resolve open, run:
 python3 test_resolve.py
 ```
 
-It makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. Do not use Resolve while it runs.
+It makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. If the test project was open already, it stays open, and the script says so at the start. Do not use Resolve while it runs.
 
 It switches projects only when that is safe. It stops without changing anything if:
 

@@ -192,7 +192,7 @@ class PageTest(test_server.ServerTest):
         self.ready_app()
         self.log = (self.folder / "log").open("w+")
         self.addCleanup(self.close_log)
-        self.app = subprocess.Popen([self.driver], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
+        self.app = test_server.start_process([self.driver], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
         self.addCleanup(self.stop_app)
         self.tell("open %d %s" % (self.port, test_server.SECRET))
         self.js("soundOn = false")

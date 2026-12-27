@@ -1132,6 +1132,9 @@ def main():
             return
         if is_other_project(manager.GetCurrentProject()):  # A run that was cut off left it open.
             open_test_project(manager)
+            print("An earlier run left '%s' open, so the test project stays open afterwards." % OTHER_PROJECT, flush=True)
+        elif manager.GetCurrentProject().GetName() == TEST_PROJECT:
+            print("The test project was already open, so it stays open afterwards.", flush=True)
         before = Previous(resolve, manager, manager.GetCurrentProject())
         with tempfile.TemporaryDirectory() as folder:
             select_tool.DATA = Path(folder)  # decisions of the test timelines do not belong in data/

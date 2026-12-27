@@ -10,6 +10,7 @@ import json
 import os
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -257,6 +258,31 @@ esac
 """
 
 
+def start_process(command, seconds=LONGEST_RUN + 5, **options):
+    """A process that macOS ends after this time, also if the test that started it was cut off and cannot stop it any more."""
+    # The alarm is set in the new process and stays when that becomes the command. A timer here would end with the test.
+    return subprocess.Popen([str(part) for part in command], preexec_fn=lambda: signal.alarm(seconds), **options)
+
+
+class LeftoverTest(unittest.TestCase):
+    def test_process_ends_by_itself_if_its_test_is_cut_off(self):
+        code = (
+            "import sys, time, test_server\n"
+            "child = test_server.start_process([sys.executable, '-c', 'import time; time.sleep(20)'], seconds=1)\n"
+            "print(child.pid, flush=True)\n"
+            "time.sleep(20)"
+        )
+        with subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE, text=True) as cut_off:
+            child = int(cut_off.stdout.readline())
+            cut_off.kill()
+        os.kill(child, 0)  # It is still there, although its test is gone.
+        deadline = time.monotonic() + 10
+        with self.assertRaises(ProcessLookupError):
+            while time.monotonic() < deadline:
+                os.kill(child, 0)
+                time.sleep(0.05)
+
+
 class ServerTest(unittest.TestCase):
     """Each test gets its own copy of the code in one folder, laid out as in the app."""
 
@@ -299,8 +325,8 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.02)
 
     def run_python(self, *arguments, **options):
-        process = subprocess.Popen(
-            [sys.executable, "-B", *map(str, arguments)],
+        process = start_process(
+            [sys.executable, "-B", *arguments],
             **options,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

@@ -364,6 +364,46 @@ class SwitchAndReturnTest(SwitchTest):
         self.assertEqual(manager.project.name, "Untitled Project")
 
 
+class MessageTest(SwitchTest):
+    """What the script says about the project that is open at the end."""
+
+    STAYS = "The test project was already open, so it stays open afterwards.\n"
+    LEFT = "An earlier run left '%s' open, so the test project stays open afterwards.\n" % OTHER_PROJECT
+
+    def run_script(self, project, *arguments):
+        """The output of the whole script with stand-ins, and the project that is open afterwards."""
+        self.manager = Manager(project, {(): [project] if project.name == TEST_PROJECT else [project, Project(TEST_PROJECT)]})
+        resolve, output = Resolve(), io.StringIO()
+        resolve.GetVersionString = lambda: "21.2.2"
+        self.replace("connect", lambda: (resolve, self.manager))
+        self.replace("Bench", lambda resolve, manager, project, folder: Bench(resolve, manager))
+        self.replace("hold", lambda *rest: None)
+        self.replace("run_checks", lambda *rest: 0)
+        with mock.patch.object(test_resolve.signal, "signal"), mock.patch("sys.argv", ["test_resolve.py", *arguments]), \
+                contextlib.redirect_stdout(output), contextlib.suppress(SystemExit):
+            test_resolve.main()
+        return output.getvalue(), self.manager.project.name
+
+    def test_it_says_that_the_test_project_stays_open_only_if_it_was_open(self):
+        with tempfile.NamedTemporaryFile(suffix=".py") as file:
+            for options in ([], ["--only", "Reads"], ["--clips", "5"], ["--hold"], ["--hold", "--other-project"], ["--try", file.name]):
+                with self.subTest(options):
+                    output, name = self.run_script(Project(TEST_PROJECT), *options)
+                    self.assertEqual((output.count(self.STAYS), name), (1, TEST_PROJECT))
+                    output, name = self.run_script(Project("Film"), *options)
+                    self.assertNotIn("stays open", output)
+                    self.assertEqual(name, "Film")
+
+    def test_it_says_that_the_test_project_stays_open_after_a_run_that_was_cut_off(self):
+        left = Project(OTHER_PROJECT)
+        self.saved_id.parent.mkdir()
+        self.saved_id.write_text(str(left.GetUniqueId()))
+        output, name = self.run_script(left, "--hold")
+        self.assertIn(self.LEFT, output)
+        self.assertNotIn(self.STAYS, output)
+        self.assertEqual(name, TEST_PROJECT)
+
+
 class OtherProjectTest(SwitchTest):
     def setUp(self):
         super().setUp()
