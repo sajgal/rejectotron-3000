@@ -6,4 +6,4 @@ Status: open
 
 ## Question
 
-Design the screens for: Resolve not installed, older than 21.1, the free version, closed, external scripting off, no project open, no timeline open. Which of these can Savinci tell apart, and what does each screen tell the user to do? Should Savinci offer to open Resolve?
+Design the screens for: Resolve not installed, older than 21.1, the free version, closed, external scripting off, no project open, no timeline open. Which of these can Rejectotron 3000 tell apart, and what does each screen tell the user to do? Should Rejectotron 3000 offer to open Resolve?

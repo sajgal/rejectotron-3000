@@ -1,4 +1,4 @@
-# Which preview maker does Savinci ship?
+# Which preview maker does Rejectotron 3000 ship?
 
 Type: grilling
 Label: wayfinder:grilling

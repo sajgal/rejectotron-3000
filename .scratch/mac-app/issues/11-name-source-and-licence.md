@@ -1,13 +1,15 @@
-# Is the name final, and is the source public?
+# What is the app's public name?
 
 Type: grilling
 Label: wayfinder:grilling
-Status: claimed
+Status: resolved
 Blocked by: 02, 04
 
 ## Question
 
-Decide whether Savinci is the public name, how the app describes its relation to DaVinci Resolve, whether the source code is public, and under which licence.
+Decide whether Savinci is the public name, and if not, what replaces it.
+
+This ticket also asked about the source code, the licence and the relation to DaVinci Resolve. Those questions moved to [Is the source public, and under which licence?](13-source-and-licence.md).
 
 ## Comments
 
@@ -38,3 +40,11 @@ The user suggested Turboselect 3000 and asked for similar names. No name is pick
 Dropped because the `.com` address is in use: Selectotron, Clipotron, Clipomatic, Selectomatic. Cullomatic passed the app and registry checks but was not checked for trademarks.
 
 The gaps listed for the first shortlist apply here too.
+
+## Answer
+
+Rejectotron 3000, chosen by the user on 2026-12-27.
+
+"Rejectotron" had no exact match in the US App Store, GitHub repository names, PyPI, npm, Homebrew casks, one web search, or the US and Australian trademark registers. `rejectotron.com`, `rejectotron.app` and the same addresses with "3000" had no DNS record.
+
+Still to do before release, by hand: search "rejectotron" in TMview for the EU and Slovakia, and in the WIPO Global Brand Database. This is not legal advice.

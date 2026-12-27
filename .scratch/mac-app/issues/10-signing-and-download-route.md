@@ -1,4 +1,4 @@
-# How do people download and update Savinci?
+# How do people download and update Rejectotron 3000?
 
 Type: grilling
 Label: wayfinder:grilling

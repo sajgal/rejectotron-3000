@@ -1,4 +1,4 @@
-# Savinci
+# Rejectotron 3000
 
 A personal tool for going through the clips of a DaVinci Resolve timeline and creating a new timeline without the unwanted ones.
 
