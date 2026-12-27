@@ -1,0 +1,35 @@
+# Savinci as a shareable Mac app
+
+Label: wayfinder:map
+
+## Destination
+
+A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Savinci app with its own window. A later session can build from it with no decisions left open.
+
+## Notes
+
+- Domain: DaVinci Resolve scripting, macOS app packaging. Use the terms in `GLOSSARY.md`.
+- Skills for every session: `grilling` and `domain-modeling`.
+- Settled while charting: the first version requires Resolve Studio 21.1 or later and a Mac with Apple silicon. It is free.
+- Starting point: a small Swift app around the existing `select_tool.py`, `resolve_ops.py` and `index.html`, run by the Python inside Resolve. Checked on 2026-12-27: the current code runs on that Python (3.14.4, Resolve 21.2.2) from a terminal and reads a timeline. Not checked: starting it from a Mac app.
+- Everything the user sees is named Savinci. The page title, README and script messages still say "Select tool", and the build renames them.
+- This Mac has the Command Line Tools, no full Xcode, and no code signing identity.
+- Never change the user's Resolve timelines or `data/` while working on a ticket.
+
+## Decisions so far
+
+<!-- one line per resolved ticket -->
+
+## Not yet specified
+
+- Testing on other people's Macs: footage formats, large projects, and who tries it before release.
+- Keeping up with Resolve updates that change its scripting or its Python version.
+- Whether other programs on the same Mac can reach Savinci's local server, and whether that needs closing off.
+- The icon, the download page, the instructions, and where users report problems.
+
+## Out of scope
+
+- Building the app. The map ends at the spec.
+- Resolve versions before 21.1, and the free version of Resolve.
+- Intel Macs, Windows and Linux.
+- Payments and licence keys.
