@@ -150,6 +150,7 @@ class Previews:
         self.wanted = []
         self.running = None  # (clip id, process)
         self.failed = {}  # clip id -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
+        self.killed = False  # Whether the running process was killed here. Any other end by a signal is a crash.
         self.deleting = False
         self.wake = threading.Condition()
         self._remove_half_made()
@@ -173,22 +174,20 @@ class Previews:
         with self.wake:
             self.wanted = [c for c in clip_ids if c in clips]
             if self.running and self.running[0] not in self.wanted:
-                self.running[1].kill()
+                self._kill()
             self.wake.notify_all()
 
     def stop(self):
         """Stop the running preview for good. The lock stays taken, so no other one can start."""
         self.wake.acquire()
-        if self.running:
-            self.running[1].kill()
+        self._kill()
 
     def delete_all(self):
         """Delete every preview, also the one that is being made. The page asks again for the ones it needs."""
         with self.wake:
             self.deleting = True  # Nothing new starts while this waits for the running one to end.
             try:
-                if self.running:
-                    self.running[1].kill()
+                self._kill()
                 self.wake.wait_for(lambda: not self.running)
                 self._remove_half_made()
                 for preview in PREVIEWS.glob("*.mp4"):
@@ -198,6 +197,14 @@ class Previews:
             finally:
                 self.deleting = False
                 self.wake.notify_all()
+
+    def _kill(self):
+        if self.running:
+            self.killed = True
+            self.running[1].kill()
+
+    def _fail(self, clip_id, error, reason="other"):
+        self.failed[clip_id] = {"reason": reason, "error": str(error)}
 
     def _next(self):
         if self.deleting:
@@ -214,10 +221,10 @@ class Previews:
                 clip_id = self._next()
                 clip = clips[clip_id]
                 if not clip["path"]:
-                    self.failed[clip_id] = {"reason": "other", "error": "This clip has no file of its own."}
+                    self._fail(clip_id, "This clip has no file of its own.")
                     continue
                 if not os.path.isfile(clip["path"]):
-                    self.failed[clip_id] = {"reason": "offline", "error": "The original file is offline."}
+                    self._fail(clip_id, "The original file is offline.", "offline")
                     continue
                 target = self.path(clip)
                 temp = target.with_suffix(".part")
@@ -225,9 +232,10 @@ class Previews:
                     PREVIEWS.mkdir(parents=True, exist_ok=True)  # Anyone may empty a folder of caches at any time.
                     process = subprocess.Popen(preview_command(clip, temp), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 except OSError as error:
-                    self.failed[clip_id] = {"reason": "other", "error": str(error)}
+                    self._fail(clip_id, error)
                     continue
                 self.running = (clip_id, process)
+                self.killed = False
             errors = process.communicate()[1].decode(errors="replace").strip()
             with self.wake:
                 self.running = None
@@ -235,10 +243,10 @@ class Previews:
                     try:
                         temp.replace(target)
                     except OSError as error:
-                        self.failed[clip_id] = {"reason": "other", "error": str(error)}
-                elif process.returncode > 0:  # Below zero, it was killed.
+                        self._fail(clip_id, error)
+                elif not self.killed:
                     reason = FAILURE_REASONS.get(process.returncode, "other") if PREVIEW_PROGRAM else "other"
-                    self.failed[clip_id] = {"reason": reason, "error": errors.splitlines()[-1] if errors else "The preview failed."}
+                    self._fail(clip_id, errors.splitlines()[-1] if errors else "The preview failed.", reason)
                 with contextlib.suppress(OSError):
                     self._remove_half_made()
                     self._trim_cache()

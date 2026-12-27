@@ -89,6 +89,7 @@ echo "$@" > "$preview"
 echo "$@" > "$preview.sb-eb010713-DLmZGD"
 case $(cat "$film") in
   slow) exec sleep 30 ;;
+  crash) kill -TRAP $$ ;;
   code*) echo "a warning" >&2; echo "the reason" >&2; exit "$(sed 's/code //' "$film")" ;;
 esac
 """
@@ -117,6 +118,17 @@ class ServerTest(unittest.TestCase):
     def write_program(path, text):
         path.write_text(text)
         path.chmod(0o755)
+
+    def put_in_resolve(self, clips):
+        with (self.code / "resolve_ops.py").open("a") as code:
+            code.write(CLIPS_IN_RESOLVE)
+        (self.folder / "clips.json").write_text(json.dumps(clips))
+
+    def wait_until(self, happened, message):
+        deadline = time.monotonic() + 20
+        while not happened():
+            self.assertLess(time.monotonic(), deadline, message)
+            time.sleep(0.02)
 
     def run_python(self, *arguments, **options):
         process = subprocess.Popen(
@@ -241,11 +253,7 @@ class AppTest(ServerTest):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("POST", "/api/create", body, {"Host": "localhost:%d" % self.port, "Cookie": self.cookie, "X-Select-Tool": "1"})
         self.addCleanup(connection.close)
-        started = self.folder / "started"
-        deadline = time.monotonic() + 10
-        while not started.exists():
-            self.assertLess(time.monotonic(), deadline, "The creation did not start")
-            time.sleep(0.02)
+        self.wait_until((self.folder / "started").exists, "The creation did not start")
         return process
 
     def unfinished(self):
@@ -294,9 +302,7 @@ class PreviewTest(ServerTest):
         self.start_with([{"id": name, "path": str(self.films / name)} for name in films])
 
     def start_with(self, clips):
-        with (self.code / "resolve_ops.py").open("a") as code:
-            code.write(CLIPS_IN_RESOLVE)
-        (self.folder / "clips.json").write_text(json.dumps(clips))
+        self.put_in_resolve(clips)
         self.process = self.ready_app()
         status, answer = self.ask("/api/session", Cookie=self.cookie)
         self.assertEqual(status, 200, answer)
@@ -306,12 +312,6 @@ class PreviewTest(ServerTest):
         status, answer = self.ask("/api/previews?want=" + ",".join(clips), Cookie=self.cookie)
         self.assertEqual(status, 200, answer)
         return json.loads(answer)
-
-    def wait_until(self, happened, message):
-        deadline = time.monotonic() + 20
-        while not happened():
-            self.assertLess(time.monotonic(), deadline, message)
-            time.sleep(0.02)
 
     def finished(self, *clips):
         """The state of the first clip once its preview is ready or has failed."""
@@ -380,6 +380,12 @@ class PreviewTest(ServerTest):
         self.assertEqual({(answer["state"], answer["error"]) for answer in reasons.values()}, {("failed", "the reason")})
         self.assertEqual(self.finished("gone")["reason"], "offline")
         self.assertEqual(self.files(), [])
+
+    def test_crash_of_the_program_is_a_failure_and_later_clips_are_still_made(self):
+        self.open_clips(a="crash", b="film")
+        self.assertEqual(self.finished("a", "b")["reason"], "other")
+        self.wait_until(lambda: self.files() == [".mp4"], "The second preview was not made")
+        self.assertEqual(self.runs(), ["start a", "start b"])
 
     def test_clip_without_a_file_is_not_called_offline(self):
         self.start_with([{"id": "title", "path": ""}])
@@ -504,21 +510,17 @@ class TerminalTest(ServerTest):
         self.assertTrue((self.code / "data" / (TIMELINE + ".json")).exists())
 
     def test_terminal_script_makes_previews_with_ffmpeg(self):
-        with (self.code / "resolve_ops.py").open("a") as code:
-            code.write(CLIPS_IN_RESOLVE)
         film = self.folder / "film.mov"
         film.touch()
-        (self.folder / "clips.json").write_text(json.dumps([{"id": "a", "path": str(film)}]))
+        self.put_in_resolve([{"id": "a", "path": str(film)}])
         # Its exit code 3 has no special meaning, unlike the one of the app's own program.
         self.write_program(self.folder / "ffmpeg", "#!/bin/bash\necho no luck >&2; exit 3")
         self.environment["PATH"] = "%s:%s" % (self.folder, self.environment["PATH"])
         self.start_script()
         self.ask("/api/session")
-        deadline = time.monotonic() + 10
-        while (answer := json.loads(self.ask("/api/previews?want=a")[1]))["state"] == "working":
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        self.assertEqual(answer, {"state": "failed", "reason": "other", "error": "no luck"})
+        state = lambda: json.loads(self.ask("/api/previews?want=a")[1])
+        self.wait_until(lambda: state()["state"] != "working", "The preview did not end")
+        self.assertEqual(state(), {"state": "failed", "reason": "other", "error": "no luck"})
 
 
 if __name__ == "__main__":

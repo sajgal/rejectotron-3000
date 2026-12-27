@@ -1,4 +1,4 @@
-// Makes a small preview of a part of a film: H.264 with AAC sound, at most 960 pixels on the long side.
+// Makes a small preview of a part of a film. It is H.264 with AAC sound and has at most 960 pixels on the long side.
 //
 //   make-preview <film> <first frame> <number of frames> <frames per second> <preview>
 //
@@ -26,6 +26,10 @@ struct CannotPlay: LocalizedError {
     init(_ reason: String) { errorDescription = reason }
 }
 
+func stopWithoutAccess() -> Never {
+    stop(.accessRefused, "macOS refuses access to this file.")
+}
+
 /// The error and the ones that caused it.
 func causes(of error: Error) -> [NSError] {
     Array(sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError })
@@ -36,7 +40,7 @@ func stop(film: URL, _ error: Error) -> Never {
     func contains(_ domain: String, _ code: Int) -> Bool { causes.contains { $0.domain == domain && $0.code == code } }
 
     if contains(NSCocoaErrorDomain, NSFileReadNoPermissionError), contains(NSPOSIXErrorDomain, Int(EPERM)) || contains(NSOSStatusErrorDomain, Int(kPOSIXErrorEPERM)) {
-        stop(.accessRefused, "macOS refuses access to this file.")
+        stopWithoutAccess()
     }
     if film.pathExtension.lowercased() == "braw",
        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.blackmagic-design.BlackmagicRawPlayer") == nil {
@@ -53,7 +57,8 @@ func checkAccess(to film: URL) {
     let file = open(film.path, O_RDONLY)
     if file < 0 {
         let reason = errno
-        stop(reason == EPERM ? .accessRefused : .cannotPlay, reason == EPERM ? "macOS refuses access to this file." : String(cString: strerror(reason)))
+        if reason == EPERM { stopWithoutAccess() }
+        stop(.cannotPlay, String(cString: strerror(reason)))
     }
     close(file)
 }
@@ -104,16 +109,18 @@ func makePreview(of film: URL, frames: Range<Int64>, rate: Double, at preview: U
     let writer = try AVAssetWriter(outputURL: preview, fileType: .mp4)
     writer.shouldOptimizeForNetworkUse = true
 
-    func connect(_ track: AVAssetTrack, read: [String: Any], write: [String: Any]) -> Copying {
+    func connect(_ track: AVAssetTrack, read: [String: Any], write: [String: Any]) throws -> Copying {
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: read)
         output.alwaysCopiesSampleData = false
         let input = AVAssetWriterInput(mediaType: track.mediaType, outputSettings: write)
+        // Without this check, add would crash the program.
+        guard reader.canAdd(output), writer.canAdd(input) else { throw CannotPlay("The file could not be converted.") }
         reader.add(output)
         writer.add(input)
         return Copying(output: output, input: input, writer: writer)
     }
 
-    let picture = connect(video, read: [
+    let pictureCopying = try connect(video, read: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         kCVPixelBufferWidthKey as String: width,
         kCVPixelBufferHeightKey as String: height,
@@ -123,9 +130,9 @@ func makePreview(of film: URL, frames: Range<Int64>, rate: Double, at preview: U
         AVVideoHeightKey: height,
         AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 3_000_000],
     ])
-    picture.input.transform = transform // A film on its side stays so, and the player turns it.
-    let music = sound.map {
-        connect($0, read: [AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000],
+    pictureCopying.input.transform = transform // A film on its side stays so, and the player turns it.
+    let soundCopying = try sound.map {
+        try connect($0, read: [AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000],
                 write: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000, AVEncoderBitRateKey: 128_000])
     }
 
@@ -134,8 +141,8 @@ func makePreview(of film: URL, frames: Range<Int64>, rate: Double, at preview: U
     writer.startSession(atSourceTime: range.start)
 
     // Each track has its own thread, because the writer makes one track wait for the other.
-    async let copiedSound = Task.detached { music.map { copy($0.output, to: $0.input, of: $0.writer) } }.value
-    let pictures = await Task.detached { copy(picture.output, to: picture.input, of: picture.writer) }.value
+    async let copiedSound = Task.detached { soundCopying.map { copy($0.output, to: $0.input, of: $0.writer) } }.value
+    let pictures = await Task.detached { copy(pictureCopying.output, to: pictureCopying.input, of: pictureCopying.writer) }.value
     _ = await copiedSound
 
     if reader.status == .failed { throw reader.error ?? CannotPlay("The file could not be read.") }
@@ -148,7 +155,7 @@ func makePreview(of film: URL, frames: Range<Int64>, rate: Double, at preview: U
 
 let arguments = CommandLine.arguments
 guard arguments.count == 6, let first = Int64(arguments[2]), let count = Int64(arguments[3]), let rate = Double(arguments[4]),
-      first >= 0, count > 0, rate > 0 else {
+      first >= 0, count > 0, first + count < Int32.max, rate > 0, rate < 10_000 else {
     stop(.cannotPlay, "Usage: make-preview <film> <first frame> <number of frames> <frames per second> <preview>")
 }
 let film = URL(fileURLWithPath: arguments[1])
