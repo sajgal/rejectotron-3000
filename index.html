@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Select tool</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #161616; --panel: #202020; --line: #343434; --text: #e8e8e8; --dim: #a0a0a0;
+    --yes: #5fbf7a; --no: #d9695f; --open: #555; --warn: #e0b050; --focus: #f2f2f2;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+         font: 14px/1.4 -apple-system, system-ui, sans-serif; }
+  button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 6px 12px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--dim); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  kbd { font: inherit; font-size: 12px; opacity: .75; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; margin-left: 8px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header select { max-width: 320px; }
+  #counts { color: var(--dim); font-variant-numeric: tabular-nums; margin-right: auto; }
+  #counts b { font-weight: 600; } #counts .y { color: var(--yes); } #counts .n { color: var(--no); }
+
+  #older { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; background: var(--warn); color: #1d1503; }
+  #older button { background: none; border-color: currentColor; padding: 3px 10px; }
+  #older button:hover { border-color: currentColor; background: #0002; }
+
+  #bar { display: flex; height: 22px; padding: 6px 16px 0; gap: 1px; }
+  #bar i { flex: 1 1 0; min-width: 1px; background: var(--open); cursor: pointer; }
+  #bar i.yes { background: var(--yes); } #bar i.no { background: var(--no); }
+  #bar i.now { box-shadow: 0 -4px 0 var(--focus); }
+
+  #review { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; }
+  #stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 6px; overflow: hidden; }
+  #stage.yes { box-shadow: 0 0 0 6px var(--yes); } #stage.no { box-shadow: 0 0 0 6px var(--no); }
+  #stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #poster { position: absolute; inset: 0; display: grid; place-items: center; }
+  #poster .cell { height: 100%; max-width: 100%; }
+  #progress { position: absolute; inset: auto 0 0; height: 20px; cursor: pointer; touch-action: none; }
+  #progress::before, #progress i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #fff4; }
+  #progress i { background: var(--focus); transform: scaleX(0); transform-origin: left; }
+  #progress:hover::before, #progress:hover i { height: 9px; }
+  #note { position: absolute; left: 12px; bottom: 24px; background: #000b; padding: 4px 10px; border-radius: 4px; }
+  #strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .cell { background: #000 no-repeat; aspect-ratio: 16 / 9; }
+  #controls { display: flex; align-items: center; gap: 12px; }
+  #info { margin-right: auto; min-width: 0; }
+  #info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  #info span { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #controls .big { font-size: 16px; font-weight: 600; padding: 10px 26px; }
+  #yes { border-color: var(--yes); color: var(--yes); } #no { border-color: var(--no); color: var(--no); }
+  #yes.on { background: var(--yes); color: #0c1a10; } #no.on { background: var(--no); color: #210b09; }
+
+  #grid { flex: 1; overflow-y: auto; padding: 16px; display: grid; gap: 12px; align-content: start; grid-auto-rows: max-content;
+          grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  #grid button { padding: 0; text-align: left; overflow: hidden; border-width: 2px; }
+  #grid button.yes { border-color: var(--yes); } #grid button.no { border-color: var(--no); }
+  #grid button.no .cell { opacity: .4; }
+  #grid p { margin: 0; padding: 6px 8px; font-size: 12px; display: flex; gap: 8px; }
+  #grid p span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #grid .yes p span:last-child { color: var(--yes); } #grid .no p span:last-child { color: var(--no); }
+
+  #message { margin: auto; max-width: 46ch; padding: 24px; text-align: center; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 52ch; padding: 22px; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { margin: 0 0 10px; font-size: 18px; } dialog p { margin: 0 0 10px; }
+  dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+  #go { background: var(--text); color: #111; }
+</style>
+</head>
+<body>
+<header>
+  <select id="timeline" aria-label="Timeline"></select>
+  <span id="counts" aria-live="polite"></span>
+  <button id="toggle">Overview<kbd>G</kbd></button>
+  <button id="create">Create clean timeline</button>
+</header>
+<div id="older" hidden><span></span><button></button></div>
+<div id="bar" aria-hidden="true"></div>
+
+<main id="review" hidden>
+  <div id="stage">
+    <video id="video" loop playsinline></video>
+    <div id="poster"><div class="cell"></div></div>
+    <div id="note" hidden></div>
+    <div id="progress" aria-hidden="true" hidden><i></i></div>
+  </div>
+  <div id="strip"></div>
+  <div id="controls">
+    <div id="info"><strong></strong><span></span></div>
+    <button id="speed" aria-label="Preview speed">1x<kbd>S</kbd></button>
+    <button id="sound">Sound on<kbd>M</kbd></button>
+    <button id="back">Back<kbd>←</kbd></button>
+    <button id="no" class="big">No<kbd>1</kbd></button>
+    <button id="yes" class="big">Yes<kbd>2</kbd></button>
+    <button id="skip">Skip<kbd>→</kbd></button>
+  </div>
+</main>
+<main id="grid" hidden></main>
+<div id="message">Reading the timeline from Resolve…</div>
+
+<dialog id="dialog"><h2></h2><div></div><footer><button id="cancel">Cancel</button><button id="go">Create timeline</button></footer></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+let data, now = 0, view = 'review', busy = false, loadToken = 0;
+let soundOn = true, previewSpeed = 1;
+const stripCache = new Map();
+
+async function api(path, body) {
+  const options = body ? { method: 'POST', headers: { 'X-Select-Tool': '1' }, body: JSON.stringify(body) } : {};
+  let response;
+  try { response = await fetch(path, options); }
+  catch { throw new Error('The select tool has stopped. Start it again in the terminal, then reload this page.'); }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+const decision = clip => data.decisions[clip.id];
+const count = value => data.clips.filter(c => decision(c) === value).length;
+const duration = s => s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s';
+
+// Frame strips: Resolve returns one sheet of six frames, and each cell shows a part of it.
+// Resolve renders one sheet at a time, so requests wait here and the newest ones go first.
+let queue = [], active = 0;
+function getStrips(wanted) {
+  const fresh = [];
+  for (const clip of wanted) {
+    const waiting = queue.find(job => job.clip === clip);
+    if (waiting) { queue = queue.filter(job => job !== waiting); fresh.push(waiting); }
+    else if (!stripCache.has(clip.id)) {
+      const job = { clip, timeline: data.timeline };
+      const promise = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
+      promise.catch(() => stripCache.delete(clip.id));
+      stripCache.set(clip.id, promise);
+      fresh.push(job);
+    }
+  }
+  queue = [...fresh, ...queue];
+  while (active < 2 && queue.length) runStrip(queue.shift());
+  return wanted.map(clip => stripCache.get(clip.id));
+}
+async function runStrip({ clip, timeline, resolve, reject }) {
+  active++;
+  try {
+    const sheet = await api(`/api/strip?timeline=${timeline}&clip=${clip.id}`);
+    sheet.image = new Image(); // Kept so the browser does not drop the picture.
+    sheet.image.src = sheet.url = '/strip.jpg?clip=' + clip.id;
+    await sheet.image.decode();
+    resolve(sheet);
+  } catch (error) { reject(error); }
+  active--;
+  if (queue.length) runStrip(queue.shift());
+}
+const getStrip = clip => getStrips([clip])[0];
+function paint(cell, s, n) {
+  const gapX = (s.width - s.columns * s.cellWidth) / (s.columns + 1);
+  const gapY = (s.height - s.rows * s.cellHeight) / (s.rows + 1);
+  const x = gapX + (n % s.columns) * (s.cellWidth + gapX);
+  const y = gapY + Math.floor(n / s.columns) * (s.cellHeight + gapY);
+  cell.style.aspectRatio = s.cellWidth + ' / ' + s.cellHeight;
+  cell.style.backgroundImage = `url("${s.url}")`;
+  cell.style.backgroundSize = `${100 * s.width / s.cellWidth}% ${100 * s.height / s.cellHeight}%`;
+  cell.style.backgroundPosition = `${100 * x / (s.width - s.cellWidth)}% ${100 * y / (s.height - s.cellHeight)}%`;
+}
+const blank = cell => cell.removeAttribute('style');
+
+function refresh() {
+  const yes = count('yes'), no = count('no'), left = data.clips.length - yes - no;
+  $('#counts').innerHTML = `<b class="y">${yes}</b> yes, <b class="n">${no}</b> no, <b>${left}</b> undecided`;
+  $('#create').textContent = 'Create clean timeline';
+  $('#create').disabled = busy || !no;
+  $('#create').title = no ? '' : 'Reject at least one clip first';
+  [...$('#bar').children].forEach((e, n) => { e.className = (decision(data.clips[n]) || '') + (n === now ? ' now' : ''); });
+  const clip = data.clips[now];
+  if (clip) for (const v of ['yes', 'no']) {
+    $('#stage').classList.toggle(v, decision(clip) === v);
+    $('#' + v).classList.toggle('on', decision(clip) === v);
+    $('#' + v).setAttribute('aria-pressed', decision(clip) === v);
+  }
+}
+
+function note(text) { $('#note').hidden = !text; $('#note').textContent = text || ''; }
+
+async function show(index) {
+  now = Math.max(0, Math.min(index, data.clips.length - 1));
+  const clip = data.clips[now], token = ++loadToken, video = $('#video');
+  const current = () => token === loadToken;
+  refresh();
+  $('#info strong').textContent = clip.name;
+  $('#info span').textContent = `${now + 1} of ${data.clips.length}, ${duration(clip.seconds)}` + (clip.speed === 100 ? '' : `, speed ${clip.speed}%`);
+  video.pause(); video.removeAttribute('src'); video.load();
+  $('#poster').hidden = false;
+  $('#progress').hidden = true;
+  blank($('#poster .cell'));
+  [...$('#strip').children].forEach(blank);
+  note('Preparing preview');
+
+  getStrip(clip).then(s => {
+    if (!current()) return;
+    paint($('#poster .cell'), s, 0);
+    [...$('#strip').children].forEach((cell, n) => paint(cell, s, n));
+  }).catch(() => {}).then(() => { if (current() && data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {}); });
+
+  const want = data.clips.slice(now, now + 7).map(c => c.id).join(',');
+  while (current() && view === 'review') {
+    let preview;
+    try { preview = await api('/api/previews?want=' + want); }
+    catch (error) { if (current()) note(error.message); return; }
+    if (!current()) return;
+    if (preview.state === 'ready') return play(clip);
+    if (preview.state === 'failed') return note('No playback: ' + preview.error);
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
+
+// The clip's own speed in Resolve times the chosen preview speed. Reversed clips play forwards here.
+function setRate() {
+  const video = $('#video'), rate = (Math.abs(data.clips[now].speed) / 100 || 1) * previewSpeed;
+  video.playbackRate = video.defaultPlaybackRate = Math.min(16, Math.max(0.0625, rate)); // The range browsers support.
+}
+
+async function play(clip) {
+  const video = $('#video');
+  video.src = '/preview.mp4?clip=' + clip.id;
+  setRate();
+  video.muted = !soundOn;
+  video.onplaying = () => { $('#poster').hidden = true; $('#progress').hidden = false; };
+  note(clip.speed < 0 ? 'Reversed clip, shown forwards' : '');
+  try { await video.play(); }
+  catch (error) {
+    if (error.name !== 'NotAllowedError') return;
+    video.muted = true; // Browsers block sound until the first key press or click.
+    video.play().catch(() => {});
+    note('Press any key for sound');
+  }
+}
+function allowSound() {
+  const video = $('#video');
+  if (soundOn && video.muted) { video.muted = false; if ($('#note').textContent === 'Press any key for sound') note(''); }
+}
+
+async function decide(value) {
+  const clip = data.clips[now];
+  if (!clip || busy) return;
+  const old = decision(clip), next = old === value ? null : value;
+  if (next) data.decisions[clip.id] = next; else delete data.decisions[clip.id];
+  refresh();
+  const saved = api('/api/decision', { timeline: data.timeline, clip: clip.id, value: next });
+  if (next) { if (now + 1 < data.clips.length) show(now + 1); else setView('grid'); }
+  try { await saved; }
+  catch (error) {
+    if (old) data.decisions[clip.id] = old; else delete data.decisions[clip.id];
+    refresh();
+    tell('Your last decision was not saved', [error.message]);
+  }
+}
+
+const seen = new IntersectionObserver(entries => {
+  const cells = entries.filter(e => e.isIntersecting).map(e => e.target);
+  cells.forEach(cell => seen.unobserve(cell));
+  getStrips(cells.map(cell => data.clips[cell.dataset.n]))
+    .forEach((strip, n) => strip.then(s => paint(cells[n], s, 2)).catch(() => {}));
+}, { root: $('#grid'), rootMargin: '200px' });
+
+function setView(next) {
+  view = next;
+  $('#review').hidden = view !== 'review';
+  $('#grid').hidden = view !== 'grid';
+  $('#toggle').firstChild.data = view === 'grid' ? 'Review' : 'Overview';
+  if (view === 'review') return show(now);
+  loadToken++;
+  $('#video').pause();
+  $('#grid').replaceChildren(...data.clips.map((clip, n) => {
+    const button = document.createElement('button'), cell = document.createElement('div'), p = document.createElement('p');
+    button.className = decision(clip) || '';
+    button.onclick = () => { now = n; setView('review'); };
+    cell.className = 'cell'; cell.dataset.n = n;
+    for (const text of [clip.name, decision(clip) || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
+    button.append(cell, p);
+    seen.observe(cell);
+    return button;
+  }));
+  $('#grid').children[now]?.scrollIntoView({ block: 'center' });
+}
+
+function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel') {
+  const d = $('#dialog');
+  d.querySelector('h2').textContent = title;
+  d.querySelector('div').replaceChildren(...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+  $('#go').hidden = !confirm;
+  $('#go').textContent = yes;
+  $('#cancel').textContent = confirm ? no : 'Close';
+  $('#go').onclick = () => { d.close(); confirm(); };
+  if (!d.open) d.showModal();
+}
+
+function askCreate() {
+  const yes = count('yes'), no = count('no'), skipped = data.clips.length - yes - no;
+  const name = $('#timeline').selectedOptions[0].textContent, clips = n => n === 1 ? '1 clip' : n + ' clips';
+  if (!no || busy) return;
+  const lines = [`It keeps ${clips(yes + skipped)} (${yes} yes, ${skipped} skipped) and leaves out ${no} rejected. "${name}" does not change.`];
+  if (data.others) lines.push(`${data.others === 1 ? '1 other item' : data.others + ' other items'}, such as music, voice-over or titles, will also be left out.`);
+  lines.push('Don\'t edit in Resolve until this finishes.');
+  tell(`Create "${data.next}"?`, lines, runCreate);
+}
+
+async function runCreate() {
+  busy = true; loadToken++; $('#video').pause(); refresh();
+  $('#create').textContent = 'Creating timeline';
+  let title, lines, timeline = data.timeline;
+  try {
+    const r = await api('/api/create', { timeline });
+    timeline = r.timeline;
+    title = `"${r.name}" is ready`;
+    lines = [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`];
+  } catch (error) { title = 'The timeline was not created'; lines = [error.message]; }
+  busy = false;
+  await load(timeline);
+  tell(title, lines);
+}
+
+function warnIfOlder() {
+  const newer = data.newer;
+  $('#older').hidden = !newer;
+  if (!newer) return;
+  const name = $('#timeline').selectedOptions[0].textContent, openNewer = () => load(newer.id);
+  $('#older span').textContent = `You are editing an older version. "${newer.name}" is the newest.`;
+  $('#older button').textContent = `Open "${newer.name}"`;
+  $('#older button').onclick = () => { if (!busy) openNewer(); };
+  tell('There is a newer timeline', [`"${name}" is an older version. The newest is "${newer.name}".`,
+    `Answers you give here are saved for "${name}" only.`], openNewer, `Open "${newer.name}"`, 'Edit older version');
+}
+
+async function load(timeline) {
+  loadToken++;
+  queue.forEach(job => job.reject(new Error('Timeline changed')));
+  queue = [];
+  $('#video').pause();
+  $('#review').hidden = $('#grid').hidden = $('#older').hidden = true;
+  $('#message').hidden = false;
+  $('#message').textContent = 'Reading the timeline from Resolve…';
+  try { data = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
+  catch (error) { $('#message').textContent = error.message; return; }
+  document.title = 'Select tool: ' + data.project;
+  $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
+  $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
+  const first = data.clips.findIndex(c => !decision(c));
+  now = Math.max(0, first);
+  refresh();
+  warnIfOlder();
+  if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
+  $('#message').hidden = true;
+  setView(first < 0 ? 'grid' : 'review');
+}
+
+$('#strip').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'cell' })));
+$('#timeline').onchange = e => { e.target.blur(); load(e.target.value); };
+$('#toggle').onclick = () => setView(view === 'grid' ? 'review' : 'grid');
+$('#create').onclick = askCreate;
+$('#cancel').onclick = () => $('#dialog').close();
+$('#yes').onclick = () => decide('yes');
+$('#no').onclick = () => decide('no');
+$('#back').onclick = () => show(now - 1);
+$('#skip').onclick = () => show(now + 1);
+$('#sound').onclick = () => { soundOn = !soundOn; $('#video').muted = !soundOn; $('#sound').firstChild.data = soundOn ? 'Sound on' : 'Sound off'; };
+// Click or drag on the progress bar to jump. The click must not also pause the video.
+const seek = e => {
+  const video = $('#video'), box = $('#progress').getBoundingClientRect();
+  if (video.duration) video.currentTime = Math.min(0.999, Math.max(0, (e.clientX - box.left) / box.width)) * video.duration;
+};
+$('#progress').onpointerdown = e => { e.currentTarget.setPointerCapture(e.pointerId); seek(e); };
+$('#progress').onpointermove = e => { if (e.buttons) seek(e); };
+$('#progress').onclick = e => e.stopPropagation();
+(function drawProgress() {
+  const video = $('#video');
+  $('#progress i').style.transform = `scaleX(${video.currentTime / video.duration || 0})`;
+  requestAnimationFrame(drawProgress);
+})();
+$('#speed').onclick = () => {
+  previewSpeed = { 1: 1.5, 1.5: 2, 2: 1 }[previewSpeed];
+  $('#speed').firstChild.data = previewSpeed + 'x';
+  setRate();
+};
+$('#stage').onclick = () => { const v = $('#video'); v.paused ? v.play().catch(() => {}) : v.pause(); };
+document.addEventListener('pointerup', allowSound);
+document.addEventListener('keyup', allowSound);
+document.addEventListener('keydown', e => {
+  if (!data || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
+  // Number keys go by position, because some keyboard layouts type a letter or symbol there.
+  const digit = /^(?:Digit|Numpad)([12])$/.exec(e.code);
+  const key = digit ? digit[1] : e.key.toLowerCase();
+  if (key === 'g') return $('#toggle').click();
+  if (view !== 'review') return;
+  if (e.repeat && !key.startsWith('arrow')) return;
+  const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', ' ': '#stage' }[key];
+  if (action) { e.preventDefault(); $(action).click(); }
+});
+load();
+</script>
+</body>
+</html>

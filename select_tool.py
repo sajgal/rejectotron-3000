@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Go through the clips of a Resolve timeline and create a clean timeline without the ones you reject.
+
+Run: python3 select_tool.py
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import resolve_ops as ops
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+PREVIEWS = DATA / "previews"
+CACHE_LIMIT = 5 * 1024 ** 3
+FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+
+clips = {}  # clip id -> clip_info, filled when a timeline is loaded
+strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only
+
+
+# --- Decisions on disk ----------------------------------------------------
+
+
+def state_path(timeline_id):
+    if not re.fullmatch(r"[\w-]+", timeline_id or ""):
+        raise ops.ResolveError("Unknown timeline.")
+    return DATA / (timeline_id + ".json")
+
+
+def load_state(timeline_id):
+    path = state_path(timeline_id)
+    return json.loads(path.read_text()) if path.exists() else {"decisions": {}}
+
+
+def save_state(timeline_id, state):
+    path = state_path(timeline_id)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(state, indent=1))
+    temp.replace(path)
+
+
+# --- Previews -------------------------------------------------------------
+
+
+class Previews:
+    """Encodes small H.264 files one at a time, in the order the page asks for."""
+
+    def __init__(self):
+        self.wanted = []
+        self.running = None  # (clip id, process)
+        self.failed = {}
+        self.wake = threading.Condition()
+        threading.Thread(target=self._work, daemon=True).start()
+
+    @staticmethod
+    def path(clip):
+        key = json.dumps([clip["path"], clip["source"], clip["fps"]])
+        return PREVIEWS / (hashlib.sha1(key.encode()).hexdigest() + ".mp4")
+
+    def state(self, clip_id):
+        clip = clips.get(clip_id)
+        if not clip:
+            return {"state": "failed", "error": "This clip is no longer on the timeline."}
+        if self.path(clip).exists():
+            return {"state": "ready"}
+        if clip_id in self.failed:
+            return {"state": "failed", "error": self.failed[clip_id]}
+        return {"state": "working"}
+
+    def want(self, clip_ids):
+        with self.wake:
+            self.wanted = [c for c in clip_ids if c in clips]
+            if self.running and self.running[0] not in self.wanted:
+                self.running[1].terminate()
+            self.wake.notify()
+
+    def _next(self):
+        for clip_id in self.wanted:
+            if clip_id not in self.failed and clip_id in clips and not self.path(clips[clip_id]).exists():
+                return clip_id
+        return None
+
+    def _work(self):
+        while True:
+            with self.wake:
+                while not self._next():
+                    self.wake.wait()
+                clip_id = self._next()
+                clip = clips[clip_id]
+                if not os.path.isfile(clip["path"]):
+                    self.failed[clip_id] = "The original file is offline."
+                    continue
+                target = self.path(clip)
+                temp = target.with_suffix(".part")
+                process = self._start(clip, temp)
+                self.running = (clip_id, process)
+            errors = process.communicate()[1].decode(errors="replace")
+            with self.wake:
+                self.running = None
+                if process.returncode == 0:
+                    temp.replace(target)
+                    self._trim_cache()
+                else:
+                    if temp.exists():
+                        temp.unlink()
+                    if process.returncode > 0 and clip_id in self.wanted:
+                        self.failed[clip_id] = errors.strip().splitlines()[-1] if errors.strip() else "ffmpeg failed."
+
+    @staticmethod
+    def _start(clip, temp):
+        first, last = clip["source"]
+        # The M2 decodes HEVC in hardware but not the Panasonic 10-bit 4:2:2 H.264.
+        hardware = ["-hwaccel", "videotoolbox"] if clip["path"].lower().endswith(".mp4") else []
+        command = (
+            [FFMPEG, "-nostdin", "-y", "-v", "error"]
+            + hardware
+            + ["-ss", "%.4f" % (first / clip["fps"]), "-t", "%.4f" % (max(1, last - first) / clip["fps"])]
+            + ["-i", clip["path"], "-map", "0:v:0", "-map", "0:a:0?"]
+            + ["-vf", "scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p"]
+            + ["-c:v", "h264_videotoolbox", "-b:v", "3M", "-c:a", "aac", "-ac", "2"]
+            + ["-movflags", "+faststart", "-f", "mp4", str(temp)]
+        )
+        return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    @staticmethod
+    def _trim_cache():
+        files = sorted(PREVIEWS.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True)
+        total = 0
+        for f in files:
+            total += f.stat().st_size
+            if total > CACHE_LIMIT:
+                f.unlink()
+
+
+# --- Requests from the page -----------------------------------------------
+
+
+def session(timeline_id):
+    with ops.LOCK:
+        project = ops.get_project()
+        timeline = ops.get_timeline(project, timeline_id) if timeline_id else project.GetCurrentTimeline()
+        if not timeline:
+            raise ops.ResolveError("Open a timeline in Resolve, then reload the page.")
+        timeline_id = timeline.GetUniqueId()
+        found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
+        clips.update({c["id"]: c for c in found})
+        state = load_state(timeline_id)
+        newer = ops.newer_timeline(project, timeline)
+        return {
+            "project": project.GetName(),
+            "timeline": timeline_id,
+            "timelines": [{"id": t.GetUniqueId(), "name": t.GetName()} for t in ops.all_timelines(project)],
+            "clips": [{k: c[k] for k in ("id", "name", "start", "seconds", "speed")} for c in found],
+            "decisions": {c["id"]: state["decisions"][c["id"]] for c in found if c["id"] in state["decisions"]},
+            "next": ops.next_version_name(project, timeline.GetName()),
+            "newer": newer and {"id": newer.GetUniqueId(), "name": newer.GetName()},
+            "others": ops.other_items_count(timeline),
+        }
+
+
+def decide(body):
+    if body["value"] not in ("yes", "no", None):
+        raise ValueError("bad decision")
+    with ops.LOCK:
+        state = load_state(body["timeline"])
+        if body["value"]:
+            state["decisions"][body["clip"]] = body["value"]
+        else:
+            state["decisions"].pop(body["clip"], None)
+        save_state(body["timeline"], state)
+    return {}
+
+
+def create(body):
+    with ops.LOCK:
+        project = ops.get_project()
+        original = ops.get_timeline(project, body["timeline"])
+        decisions = load_state(body["timeline"])["decisions"]
+        rejected = {clip for clip, value in decisions.items() if value == "no"}
+        clean, new_ids = ops.create_clean_timeline(project, original, rejected)
+        # Yes answers carry over, so only the skipped clips are still undecided.
+        carried = {new: "yes" for old, new in new_ids.items() if decisions.get(old) == "yes"}
+        save_state(clean.GetUniqueId(), {"decisions": carried})
+        return {"timeline": clean.GetUniqueId(), "name": clean.GetName(), "kept": len(new_ids)}
+
+
+def strip(timeline_id, clip_id):
+    if clip_id not in strips:
+        with ops.LOCK:
+            timeline = ops.get_timeline(ops.get_project(), timeline_id)
+            item = timeline.GetItemsByUniqueIds([clip_id])[0]
+            if not item:
+                raise ops.ResolveError("This clip is no longer on the timeline.")
+            strips[clip_id] = ops.frame_strip(item)
+    return strips[clip_id][1]
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, kind="application/json", status=200, headers=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=3600" if kind == "image/jpeg" else "no-store")
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_safely(self, action):
+        # Other websites open in the browser must not be able to drive Resolve.
+        if self.headers.get("Host") not in self.server.allowed_hosts:
+            return self.reply({"error": "Forbidden"}, status=403)
+        try:
+            action()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except ops.ResolveError as error:
+            self.reply({"error": str(error)}, status=409)
+        except Exception as error:
+            self.reply({"error": "%s: %s" % (type(error).__name__, error)}, status=500)
+
+    def do_GET(self):
+        self.handle_safely(self.get)
+
+    def do_POST(self):
+        self.handle_safely(self.post)
+
+    def get(self):
+        url = urlparse(self.path)
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/":
+            self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/session":
+            self.reply(session(query.get("timeline")))
+        elif url.path == "/api/strip":
+            self.reply(strip(query["timeline"], query["clip"]))
+        elif url.path == "/api/previews":
+            wanted = query.get("want", "").split(",")
+            self.server.previews.want(wanted)
+            self.reply(self.server.previews.state(wanted[0]))
+        elif url.path == "/strip.jpg" and query.get("clip") in strips:
+            self.reply(strips[query["clip"]][0], "image/jpeg")
+        elif url.path == "/preview.mp4" and query.get("clip") in clips:
+            self.send_video(Previews.path(clips[query["clip"]]))
+        else:
+            self.reply({"error": "Not found"}, status=404)
+
+    def post(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.headers.get("X-Select-Tool") != "1":
+            return self.reply({"error": "Forbidden"}, status=403)
+        action = {"/api/decision": decide, "/api/create": create}.get(self.path)
+        if not action:
+            return self.reply({"error": "Not found"}, status=404)
+        self.reply(action(json.loads(body)))
+
+    def send_video(self, path):
+        if not path.exists():
+            return self.reply({"error": "Not ready"}, status=404)
+        data = path.read_bytes()
+        match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        if not match:
+            return self.reply(data, "video/mp4", headers=[("Accept-Ranges", "bytes")])
+        first = int(match.group(1))
+        last = min(int(match.group(2) or len(data) - 1), len(data) - 1)
+        if first > last:
+            return self.reply(b"", "video/mp4", 416, [("Content-Range", "bytes */%d" % len(data))])
+        content_range = "bytes %d-%d/%d" % (first, last, len(data))
+        self.reply(data[first : last + 1], "video/mp4", 206, [("Accept-Ranges", "bytes"), ("Content-Range", content_range)])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-open", action="store_true", help="do not open the browser")
+    args = parser.parse_args()
+
+    PREVIEWS.mkdir(parents=True, exist_ok=True)
+    for leftover in PREVIEWS.glob("*.part"):
+        leftover.unlink()
+
+    ThreadingHTTPServer.daemon_threads = True
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.allowed_hosts = {"127.0.0.1:%d" % args.port, "localhost:%d" % args.port}
+    server.previews = Previews()
+    address = "http://localhost:%d" % args.port
+    print("Select tool is running at %s. Press Control-C to stop." % address, flush=True)
+    if not args.no_open:
+        webbrowser.open(address)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.previews.want([])
+
+
+if __name__ == "__main__":
+    main()

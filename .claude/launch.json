@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "select-tool", "runtimeExecutable": "/usr/bin/python3", "runtimeArgs": ["select_tool.py", "--no-open", "--port", "8766"], "port": 8766 }
+  ]
+}

@@ -1,0 +1,33 @@
+# Savinci
+
+A personal tool for going through the clips of a DaVinci Resolve timeline and creating a new timeline without the unwanted ones.
+
+## Language
+
+**Clip**:
+One already trimmed piece of footage on a timeline, together with its linked audio. It is judged as a whole.
+_Avoid_: Shot, item, media
+
+**Original timeline**:
+The timeline whose **Clips** are being judged. It never changes.
+_Avoid_: Source timeline, master
+
+**Clean timeline**:
+A new, numbered version of the **Original timeline** that holds its **Selected** and **Skipped** clips without gaps.
+_Avoid_: Selects timeline, copy, export
+
+**Decision**:
+The yes or no given to one **Clip**.
+_Avoid_: Rating, vote
+
+**Selected**:
+A **Clip** whose **Decision** is yes.
+_Avoid_: Picked, approved
+
+**Rejected**:
+A **Clip** whose **Decision** is no. Only these are left out of the **Clean timeline**.
+_Avoid_: Deleted, removed
+
+**Skipped**:
+A **Clip** without a **Decision**, whether it was passed over or not reached yet.
+_Avoid_: Maybe, pending

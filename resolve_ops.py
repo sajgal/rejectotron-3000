@@ -1,0 +1,247 @@
+"""Everything that talks to DaVinci Resolve. Callers must hold LOCK."""
+import base64
+import re
+import sys
+import threading
+
+sys.path.append("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules")
+
+LOCK = threading.RLock()
+
+
+class ResolveError(Exception):
+    pass
+
+
+def get_project():
+    import DaVinciResolveScript as dvr
+
+    resolve = dvr.scriptapp("Resolve")
+    project = resolve and resolve.GetProjectManager().GetCurrentProject()
+    if not project:
+        raise ResolveError(
+            "Can't reach DaVinci Resolve. Open your project, and check that Preferences > System > "
+            "General > External scripting is set to Local."
+        )
+    return project
+
+
+def get_timeline(project, timeline_id):
+    timeline = project.GetTimelineFromUniqueId(timeline_id) if timeline_id else None
+    if not timeline:
+        raise ResolveError("That timeline is not in the open project. Reload the page.")
+    return timeline
+
+
+def all_timelines(project):
+    return [project.GetTimelineByIndex(i) for i in range(1, project.GetTimelineCount() + 1)]
+
+
+def judged_items(timeline):
+    """Clips on the first video track, in order. Titles, generators and transitions are not judged."""
+    if timeline.GetTrackCount("video") < 1:
+        return []
+    items = timeline.GetItemListInTrack("video", 1) or []
+    return [i for i in items if i.GetType() == "video" and i.GetMediaPoolItem()]
+
+
+def linked_audio(item):
+    return [x for x in item.GetLinkedItems() or [] if x.GetType() == "audio"]
+
+
+def every_item(timeline):
+    for kind in ("video", "audio", "subtitle"):
+        for n in range(1, timeline.GetTrackCount(kind) + 1):
+            for item in timeline.GetItemListInTrack(kind, n) or []:
+                yield item
+
+
+def ids(items):
+    return {i.GetUniqueId() for i in items}
+
+
+def with_audio(items):
+    return [x for i in items for x in [i] + linked_audio(i)]
+
+
+def clip_info(timeline, item):
+    media = item.GetMediaPoolItem()
+    props = media.GetClipProperty() or {}
+    fps = float(timeline.GetSettings()["timelineFrameRate"])
+    start = item.GetStart()
+    return {
+        "id": item.GetUniqueId(),
+        "name": item.GetName(),
+        "start": start - timeline.GetStartFrame(),
+        "seconds": (item.GetEnd() - start) / fps,
+        "speed": (item.GetSpeed() or {}).get("Percentage", 100.0),
+        "source": sorted([item.GetSourceStartFrame(), item.GetSourceEndFrame()]),
+        "path": props.get("File Path") or "",
+        "fps": float(props.get("FPS") or fps),
+    }
+
+
+def other_items_count(timeline):
+    """Items that a clean timeline leaves out, such as music, voice-over and titles."""
+    return len(ids(every_item(timeline)) - ids(with_audio(judged_items(timeline))))
+
+
+def frame_strip(item, count=6):
+    length = int(item.GetEnd() - item.GetStart())
+    frames = [{"frameOffset": length * (2 * n + 1) // (2 * count), "label": " "} for n in range(count)]
+    sheet = item.ExportThumbnails(frames, {"maxDimension": 1440, "quality": 80})
+    if not sheet.get("success"):
+        raise ResolveError(sheet.get("error") or "Resolve could not render the frames.")
+    meta = {k: sheet[k] for k in ("width", "height", "columns", "rows", "cellWidth", "cellHeight")}
+    return base64.b64decode(sheet["data"]), meta
+
+
+# --- Clean timeline -------------------------------------------------------
+
+
+def fingerprint(item):
+    """What must be identical on the original and the clean timeline, apart from the position on the timeline."""
+
+    def common(x):
+        return {
+            "name": x.GetName(),
+            "source": (x.GetSourceStartFrame(), x.GetSourceEndFrame()),
+            "speed": (x.GetSpeed() or {}).get("Percentage"),
+            "enabled": x.GetClipEnabled(),
+            "fades": x.GetFades(),
+            "properties": x.GetProperties(),
+        }
+
+    start, end = item.GetStart(), item.GetEnd()
+    graph = item.GetNodeGraph()
+    nodes = graph.GetNumNodes() if graph else 0
+    result = common(item)
+    result.update(
+        length=end - start,
+        color=item.GetClipColor(),
+        flags=item.GetFlagList(),
+        markers=item.GetMarkers(),
+        fusion=item.GetFusionCompCount(),
+        grade=[(graph.GetLUT(n), graph.GetNodeLabel(n), item.GetCDL(n)) for n in range(1, nodes + 1)],
+        audio=[
+            dict(
+                common(a),
+                track=a.GetTrackTypeAndIndex()[1],
+                offset=(a.GetStart() - start, a.GetEnd() - end),
+                channels=a.GetSourceAudioChannelMapping(),
+            )
+            for a in linked_audio(item)
+        ],
+    )
+    return result
+
+
+def open_timeline(project, timeline):
+    if not project.SetCurrentTimeline(timeline):
+        raise ResolveError("Resolve could not open the timeline '%s'." % timeline.GetName())
+
+
+def fingerprints(project, timeline):
+    """Clip id -> fingerprint, in order. Resolve reports all audio settings only for the timeline that is open."""
+    open_timeline(project, timeline)
+    return {i.GetUniqueId(): fingerprint(i) for i in judged_items(timeline)}
+
+
+def find_gaps(timeline):
+    """(gap start, gap end) wherever no item on any track plays, in order."""
+    gaps, reached = [], timeline.GetStartFrame()
+    for start, end in sorted((i.GetStart(), i.GetEnd()) for i in every_item(timeline)):
+        if start > reached:
+            gaps.append((reached, start))
+        reached = max(reached, end)
+    return gaps
+
+
+def close_gaps(timeline):
+    """Resolve's own DeleteGaps can report success and change nothing, so this moves the items."""
+    for gap_start, gap_end in reversed(find_gaps(timeline)):
+        after = [i for i in every_item(timeline) if i.GetStart() >= gap_end]
+        timeline.MoveItems(after, {"startFrame": gap_start}, False)
+    if find_gaps(timeline):
+        raise ResolveError("Resolve could not close the gaps on the new timeline.")
+
+
+def split_version(name):
+    """'Cut v2' gives ('Cut', 2). A name without a version, such as 'Cut', gives ('Cut', 0)."""
+    match = re.fullmatch(r"(.*?)\s+v(\d+)", name, re.IGNORECASE)
+    return (match.group(1), int(match.group(2))) if match else (name, 0)
+
+
+def newest_version(project, name):
+    """(version, timeline) with the highest version of this name, or (0, None) if there are no numbered versions."""
+    base = split_version(name)[0].lower()
+    newest = (0, None)
+    for timeline in all_timelines(project):
+        other, version = split_version(timeline.GetName())
+        if other.lower() == base and version > newest[0]:
+            newest = (version, timeline)
+    return newest
+
+
+def newer_timeline(project, timeline):
+    """The newest version of this timeline, or None if this one is the newest."""
+    version, newest = newest_version(project, timeline.GetName())
+    return newest if version > split_version(timeline.GetName())[1] else None
+
+
+def next_version_name(project, name):
+    """'Cut' and 'Cut v1' both give 'Cut v<highest existing version + 1>'."""
+    return "%s v%d" % (split_version(name)[0], newest_version(project, name)[0] + 1)
+
+
+def create_clean_timeline(project, original, rejected_ids):
+    """Duplicate the original and delete the rejected clips and everything that is not judged.
+
+    No clip is re-created this way, so grades, effects, speed and audio stay exact. The original is only read.
+    Returns the new timeline and a dict of original clip id -> new clip id.
+    """
+    user_timeline = project.GetCurrentTimeline()
+    clean = None
+    try:
+        before = fingerprints(project, original)
+        kept = [clip_id for clip_id in before if clip_id not in rejected_ids]
+        if len(kept) == len(before):
+            raise ResolveError("No clip on this timeline is marked no, so there is nothing to leave out.")
+        if not kept:
+            raise ResolveError("Every clip is marked no, so the new timeline would be empty.")
+
+        clean = original.DuplicateTimeline(next_version_name(project, original.GetName()))
+        if not clean:
+            raise ResolveError("Resolve could not duplicate the timeline.")
+        # Resolve deletes only from the timeline that is open, and not from locked tracks.
+        open_timeline(project, clean)
+        for kind in ("video", "audio", "subtitle"):
+            for n in range(1, clean.GetTrackCount(kind) + 1):
+                clean.SetTrackLock(kind, n, False)
+
+        copies = judged_items(clean)
+        if len(copies) != len(before):
+            raise ResolveError("The duplicated timeline does not match the original.")
+        copy_ids = {old: copy.GetUniqueId() for old, copy in zip(before, copies)}
+        keep_ids = ids(with_audio([c for old, c in zip(before, copies) if old not in rejected_ids]))
+        reject_ids = ids(with_audio(copies)) - keep_ids
+        everything = list(every_item(clean))
+        rejected = [i for i in everything if i.GetUniqueId() in reject_ids]
+        others = [i for i in everything if i.GetUniqueId() not in keep_ids | reject_ids]
+        # Other tracks go first, because their items would block the gaps from closing.
+        if others and not clean.DeleteClips(others, False):
+            raise ResolveError("Resolve could not remove the other tracks from the new timeline.")
+        if not clean.DeleteClips(rejected, True):
+            raise ResolveError("Resolve could not remove the rejected clips from the new timeline.")
+        close_gaps(clean)
+        clean.DeleteMarkersByColor("All")
+
+        after = fingerprints(project, clean)
+        if list(after) != [copy_ids[old] for old in kept] or list(after.values()) != [before[old] for old in kept]:
+            raise ResolveError("The new timeline did not match your clips, so it was deleted.")
+        return clean, {old: copy_ids[old] for old in kept}
+    except Exception:
+        project.SetCurrentTimeline(user_timeline)
+        if clean:
+            project.GetMediaPool().DeleteTimelines([clean])
+        raise
