@@ -77,6 +77,7 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   creating           whether a clean timeline is being created
 #   quit               the user chooses Quit. The app's side ends if the app would
 #   title              the title of the message in place of the page, or null
+#   closed             Resolve is closed. The answer is the text of the message in place of the page
 #   reload             what Reload in the right-click menu does
 #   crash              end WebKit's process for the page
 #   return             the user comes back to the window
@@ -169,6 +170,9 @@ func answer(_ value: Any) {
             RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { app.terminate(nil) } }
             answer(true)
         case "title": answer(title ?? NSNull())
+        case "closed":
+            page.show(.closed)
+            answer(page.explain(ResolveCase.closed.message)!.text)
         case "return": page.checkAgain(); answer(true)
         case "opened": answer(opened)
         case "reload": await untilStarted { _ = page.web.reload() }; answer(true)
@@ -362,6 +366,22 @@ class PageTest(test_server.ServerTest):
         self.assertFalse(self.tell("creating"))
         self.tell("quit")
         self.wait_until_app_ends()
+
+    def test_message_says_that_the_timeline_was_not_created_until_the_clips_are_back(self):
+        """A Resolve that quits still says for a moment that it is ready, but the page cannot read the timeline any more."""
+        self.quit_during_creation()
+        self.js("window.realFetch = fetch; window.fetch = (path, o) => path.startsWith('/api/session') ? Promise.reject() : realFetch(path, o)")
+        (self.folder / "fail").touch()
+        (self.folder / "slow").unlink()
+        self.wait_until(self.dialog, "There is no error")
+        self.tell("show one")
+        closed = "Open Resolve, then open your project and its timeline."
+        self.assertEqual(self.tell("closed"), "The timeline was not created. " + closed)
+        self.js("window.fetch = realFetch")
+        self.tell("show one")
+        self.wait_for_clip("c")
+        self.assertEqual(self.dialog()[0], "The timeline was not created")
+        self.assertEqual(self.tell("closed"), closed)
 
     def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
         self.quit_during_creation("hold", "a", "b", "c")

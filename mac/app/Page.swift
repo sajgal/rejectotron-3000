@@ -46,6 +46,8 @@ import WebKit
     /// Whether the page has to read a timeline before it is shown.
     private var needsTimeline = true
     private var isCovered = false
+    /// The last creation, until the page has read a timeline since.
+    private var creation: CreationState?
     /// The project of the timeline that the page read last.
     private var shownProject: String?
     /// The timeline that the app remembers in each project, by the ID of the project. The check asks about them.
@@ -87,6 +89,12 @@ import WebKit
     /// Shows the clips, or stops the video because a message covers the page.
     func show(_ found: ResolveCase) {
         if case .ready(let project) = found { show(project: project) } else { cover() }
+    }
+
+    /// The message to show in place of the page. After a failed creation, it also says that there is no clean timeline, because it
+    /// covers the error in the page.
+    func explain(_ message: Message?) -> Message? {
+        creation == .notCreated || creation == .started ? message?.afterFailedCreation : message
     }
 
     /// Shows the clips. After a message, a failure or a change of the project, it reads the timeline and returns to the last
@@ -140,6 +148,11 @@ import WebKit
         call("deletePreviews()")
     }
 
+    private func creationChanged(to state: CreationState) {
+        creation = state
+        onCreation?(state)
+    }
+
     private func call(_ script: String, _ arguments: [String: Any] = [:]) {
         web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page)
     }
@@ -155,7 +168,7 @@ import WebKit
             isStarted = true
             isReading = false
             needsTimeline = true
-            onCreation?(.unknown)
+            creationChanged(to: .unknown)
             onStarted?()
         case .reading:
             isReading = !isCovered // The page drops what it reads under a message.
@@ -166,15 +179,16 @@ import WebKit
         case .read:
             isReading = false
             needsTimeline = isCovered
+            if !isCovered { creation = nil }
         case .notRead:
             isReading = false
             needsTimeline = true
         case .creating:
-            onCreation?(.started)
+            creationChanged(to: .started)
         case .created:
-            onCreation?(.finished)
+            creationChanged(to: .finished)
         case .notCreated:
-            onCreation?(.notCreated)
+            creationChanged(to: .notCreated)
         case .open:
             guard let page = body["page"] as? String, let address = Self.addresses[page] else { return }
             onOpen?(URL(string: address)!)

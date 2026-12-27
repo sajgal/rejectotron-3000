@@ -13,8 +13,6 @@ import SwiftUI
     private var server: PythonServer?
     private var message: Message?
     private var lastCase: ResolveCase?
-    /// Whether a creation gave no clean timeline and the clips were not shown since. The page has the error, and a message may cover it.
-    private var wasNotCreated = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let first = FirstCopy.find() {
@@ -84,12 +82,10 @@ import SwiftUI
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
         page.show(found)
-        if found.message == nil { wasNotCreated = false }
-        show(message: wasNotCreated ? found.message?.afterFailedCreation : found.message)
+        show(message: page.explain(found.message))
     }
 
     private func creationChanged(to state: CreationState) {
-        wasNotCreated = state == .notCreated
         quitting.creationChanged(to: state)
         watcher.isPaused = state == .started
     }
@@ -159,7 +155,7 @@ import SwiftUI
         watcher.stop()
         if watcher.isPaused { creationChanged(to: .notCreated) } // The page may not have reported it yet.
         page.cover()
-        show(message: wasNotCreated ? message.afterFailedCreation : message)
+        show(message: page.explain(message))
     }
 
     /// For the test log: who asked the app to quit. macOS gives a reason at a logout, a restart and a shutdown.
