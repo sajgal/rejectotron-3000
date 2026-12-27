@@ -7,6 +7,7 @@ Add a check by writing a function with @check. It gets a Bench and fails by rais
 """
 import argparse
 import ast
+import math
 import re
 import signal
 import struct
@@ -25,6 +26,7 @@ TEST_PROJECT = "Rejectotron 3000 test"
 PREFIX = "Rejectotron check"
 PREFERENCES = Path.home() / "Library/Preferences/Blackmagic Design/DaVinci Resolve/config.user.xml"
 FPS = 24
+SOUND_RATE = 48000
 
 checks = []
 
@@ -315,19 +317,31 @@ class Bench:
         }
 
 
+def tone(pitch, seconds, channels):
+    """A quiet sine tone with 16-bit samples. The pitch is a whole number, so each second is the same."""
+    second = b"".join(struct.pack("<h", int(800 * math.sin(2 * math.pi * pitch * n / SOUND_RATE))) * channels for n in range(SOUND_RATE))
+    return second * seconds
+
+
 def write_music(path):
     with wave.open(str(path), "wb") as out:
         out.setnchannels(2)
         out.setsampwidth(2)
-        out.setframerate(48000)
-        out.writeframes(b"\x00\x04\x00\x04" * 48000 * 15)
+        out.setframerate(SOUND_RATE)
+        out.writeframes(tone(220, 15, 2))
 
 
 def write_film(path):
-    """A QuickTime film, uncompressed 4:2:2 with 16-bit mono sound, that gets brighter with every frame."""
-    width, height, frames, rate = 320, 180, 120, 48000
-    video = b"".join(bytes((128, 20 + n, 128, 20 + n)) * (width * height // 2) for n in range(frames))
-    audio = b"\x00\x04" * (rate // FPS * frames)
+    """A QuickTime film, uncompressed 4:2:2 with a quiet mono tone. A white bar moves right, and the rest gets brighter."""
+    width, height, frames, rate = 320, 180, 120, SOUND_RATE
+
+    def frame(n):
+        # Two pixels at a time. The bar is 32 pixels wide and moves 4 pixels in each frame.
+        row = b"".join(bytes((128, y, 128, y)) for y in (235 if (x - 2 * n) % 160 < 16 else 20 + n for x in range(width // 2)))
+        return row * height
+
+    video = b"".join(frame(n) for n in range(frames))
+    audio = tone(440, frames // FPS, 1)
 
     def atom(kind, *parts):
         body = b"".join(parts)
@@ -545,8 +559,26 @@ def run_checks(bench, selected):
     return failed
 
 
+def hold(bench):
+    """Leave timelines open to try the app by hand, until Control-C or kill."""
+    # A process in the background of a shell ignores Control-C, so set both signals.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.default_int_handler)
+    try:
+        bench.empty()
+        bench.import_media()
+        bench.timeline("second", [dict(at=n * 24, start=n * 24, frames=24) for n in range(3)])
+        ops.open_timeline(bench.project, bench.example())
+        print("'%s example' is open and '%s second' is ready. Press Control-C to delete them and go back." % (PREFIX, PREFIX), flush=True)
+        while True:
+            signal.pause()
+    except KeyboardInterrupt:
+        print("\nGoing back.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--hold", action="store_true", help="only open timelines to try the app by hand, until Control-C")
     parser.add_argument("--only", metavar="TEXT", help="run only the checks with this text in their title")
     parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips")
     args = parser.parse_args()
@@ -570,14 +602,18 @@ def main():
             try:
                 bench = Bench(resolve, manager, open_test_project(manager), Path(folder))
                 try:
-                    failed = run_checks(bench, selected)
+                    failed = hold(bench) if args.hold else run_checks(bench, selected)
                 finally:
-                    signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Control-C would leave the test project open
+                    # A second Control-C would leave the test project open.
+                    signal.signal(signal.SIGINT, signal.SIG_IGN)
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
                     bench.empty()
             finally:
                 before.go_back()
     except (Stop, AssertionError, ops.ResolveError) as error:
         sys.exit("STOPPED  %s" % error)
+    if args.hold:
+        return
     print("%d of %d checks passed." % (len(selected) - failed, len(selected)))
     sys.exit(1 if failed else 0)
 

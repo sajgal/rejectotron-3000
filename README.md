@@ -66,6 +66,8 @@ The button works once you have rejected at least one clip:
 
 `python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It does not need Resolve.
 
+`python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
+
 ### After a Resolve update
 
 With Resolve open, run:
@@ -87,3 +89,15 @@ It switches projects only when that is safe. It stops without changing anything 
 If the open project is empty and was never saved, Resolve does not keep it. The script then opens a new empty one with the same name.
 
 `--only TEXT` runs the checks with that text in their title. `--clips 500` only measures a clean timeline from 500 clips.
+
+### Try the app by hand
+
+With Resolve open, run:
+
+```bash
+python3 test_resolve.py --hold
+```
+
+It opens the test project with two timelines of generated clips, "Rejectotron check example" and "Rejectotron check second". Control-C deletes every timeline in the test project, also the clean timelines you made there, and opens your previous project again. Keep the test project open until then.
+
+An agent that uses computer-use needs full-screen control to open the timeline menu in the app.
