@@ -149,8 +149,11 @@ struct Message: Equatable {
         case showOpenTimeline = "Show the open timeline"
     }
 
+    /// In place of the clips after the user has quit during a creation.
+    static let finishing = Message(title: "Finishing your clean timeline", text: "Rejectotron 3000 quits when it is done.")
+
     let title: String
-    let text: String
+    var text: String
     var steps: [String] = []
     var note: String?
     var button: Button?

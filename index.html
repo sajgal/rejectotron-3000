@@ -459,7 +459,7 @@ function askCreate(changed) {
 async function runCreate(shown) {
   busy = true; dialogs = []; loadToken++; $('#video').pause(); refresh();
   $('#create').textContent = 'Creating timeline';
-  let timeline = shown.timeline, report, clip;
+  let timeline = shown.timeline, report, clip, isCreated = false;
   tellApp('creating');
   try {
     const r = await api('/api/create', shown);
@@ -468,10 +468,11 @@ async function runCreate(shown) {
       report = loaded => { if (loaded) askCreate(true); };
     } else {
       timeline = r.timeline;
+      isCreated = true;
       report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
     }
   } catch (error) { report = () => tell('The timeline was not created', [error.message]); }
-  tellApp('created');
+  tellApp(isCreated ? 'created' : 'not created');
   busy = false;
   $('#create').textContent = 'Create clean timeline';
   await load(timeline, report, clip);

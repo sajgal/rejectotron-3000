@@ -3,8 +3,8 @@ import WebKit
 /// The page with the clips, and the place in each project where the user was.
 @MainActor final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let web: WKWebView
-    /// Called with true before a clean timeline is created, and with false afterwards.
-    var onCreating: ((Bool) -> Void)?
+    /// Called before a clean timeline is created, and once with the result.
+    var onCreation: ((Creation) -> Void)?
     /// Called when the page can take calls.
     var onStarted: (() -> Void)?
     /// Called with an address after a click on a button that leads out of the app.
@@ -24,6 +24,7 @@ import WebKit
         case notRead = "not read"
         case creating
         case created
+        case notCreated = "not created"
         case open
     }
 
@@ -54,6 +55,8 @@ import WebKit
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = [] // Sound is on from the first clip.
         configuration.websiteDataStore = .nonPersistent()
+        // WebKit would stop the page after a few seconds without a window, and nobody would hear how a creation ended.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         web = WKWebView(frame: .zero, configuration: configuration)
         web.underPageBackgroundColor = Self.background
         super.init()
@@ -152,7 +155,7 @@ import WebKit
             isStarted = true
             isReading = false
             needsTimeline = true
-            onCreating?(false)
+            onCreation?(.unknown)
             onStarted?()
         case .reading:
             isReading = !isCovered // The page drops what it reads under a message.
@@ -167,9 +170,11 @@ import WebKit
             isReading = false
             needsTimeline = true
         case .creating:
-            onCreating?(true)
+            onCreation?(.started)
         case .created:
-            onCreating?(false)
+            onCreation?(.finished)
+        case .notCreated:
+            onCreation?(.failed)
         case .open:
             guard let page = body["page"] as? String, let address = Self.addresses[page] else { return }
             onOpen?(URL(string: address)!)

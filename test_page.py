@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parent
 # It adds to CLIPS_IN_RESOLVE from test_server.py. The file "project" has the ID of the open project. Each project has two
 # timelines with the same clips, "timeline-of-ID" and "second-of-ID". The first is open, or the second while the file "second"
 # exists. While the file "deleted" exists, the first ones are deleted. While the file "hold" exists, reading a timeline waits,
-# and the file "reading" says that it does.
+# and the file "reading" says that it does. A creation goes on while the file "slow" exists, and the file "creating" says that it
+# began. It fails if the file "fail" exists. Otherwise it writes "finished" and the clean timeline is the second one.
 STAND_IN = """
 import pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
@@ -55,6 +57,15 @@ def other_items_count(everything, judged, each):
         (FOLDER / "reading").touch()
         time.sleep(0.01)
     return 0
+
+def create_clean_timeline(project, original, rejected, remember, forget):
+    (FOLDER / "creating").touch()
+    while (FOLDER / "slow").exists():
+        time.sleep(0.01)
+    if (FOLDER / "fail").exists():
+        raise ResolveError("It went wrong.")
+    (FOLDER / "finished").touch()
+    return "second-of-" + project.GetUniqueId(), "Cut v1", {}
 """
 
 # The app's side of the page, in a window that nobody sees. It reads one command per line and answers with one line of JSON.
@@ -65,6 +76,8 @@ def other_items_count(everything, judged, each):
 #   click              the user clicks "Show the open timeline"
 #   cover              a message appears in place of the page
 #   creating           whether a clean timeline is being created
+#   quit               the user chooses Quit. The app's side ends if the app would
+#   title              the title of the message in place of the page, or null
 #   reload             what Reload in the right-click menu does
 #   crash              end WebKit's process for the page
 #   return             the user comes back to the window
@@ -74,7 +87,7 @@ DRIVER = """
 import AppKit
 import WebKit
 
-let app = NSApplication.shared
+let app = App.shared as! App
 app.setActivationPolicy(.prohibited) // No Dock icon, and it can never take the focus.
 let page = Page()
 // WebKit plays a video only in a window. This one is outside every screen.
@@ -85,7 +98,26 @@ window.orderFrontRegardless()
 var check = ResolveCheck()
 var title: String?
 var creating = false
-page.onCreating = { creating = $0 }
+let quitting = Quitting()
+app.quitting = quitting
+page.onCreation = {
+    creating = $0 == .started
+    quitting.creation($0)
+}
+// As in AppDelegate, the page is not in the window while a message is.
+quitting.onWait = {
+    window.contentView = NSView()
+    title = Message.finishing.title
+}
+quitting.onStay = {
+    window.contentView = page.web
+    title = nil
+}
+final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { quitting.reply() }
+}
+let delegate = Delegate()
+app.delegate = delegate
 var opened: [String] = []
 page.onOpen = { opened.append($0.absoluteString) }
 
@@ -133,6 +165,11 @@ func answer(_ value: Any) {
             answer(true)
         case "cover": page.cover(); answer(true)
         case "creating": answer(creating)
+        case "quit":
+            // Like a click in the menu, it does not come from the main queue. That queue would wait until the app may quit.
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { app.terminate(nil) } }
+            answer(true)
+        case "title": answer(title ?? NSNull())
         case "return": page.checkAgain(); answer(true)
         case "opened": answer(opened)
         case "reload": await untilStarted { _ = page.web.reload() }; answer(true)
@@ -166,6 +203,8 @@ OFFLINE = "The original file is offline. Connect its drive to play this clip."
 
 
 class PageTest(test_server.ServerTest):
+    LONG_CREATION = 8  # Seconds. WebKit may stop a page that is not in a window, but it does so only after 3 to 6 seconds.
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -173,7 +212,7 @@ class PageTest(test_server.ServerTest):
         cls.driver = Path(folder.name) / "page-driver"
         main = Path(folder.name) / "main.swift"
         main.write_text(DRIVER)
-        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "ResolveCheck.swift", "TestLog.swift")]
+        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "Quitting.swift", "ResolveCheck.swift", "TestLog.swift")]
         target = ["-swift-version", "6", "-target", "arm64-apple-macos15.0", "-D", "TEST_BUILD"]
         subprocess.run(["swiftc", *target, *sources, main, "-o", cls.driver], check=True)
         cls.real_program = Path(folder.name) / "make-preview"
@@ -284,6 +323,74 @@ class PageTest(test_server.ServerTest):
         self.assertTrue(self.tell("creating"))
         self.tell("reload")
         self.assertFalse(self.tell("creating"))
+
+    FINISHING = "Finishing your clean timeline"
+
+    def quit_during_creation(self):
+        """The user rejects clip b, starts a creation and chooses Quit before it is done."""
+        self.show_clip("one", 1)
+        self.js("decide('no'); askCreate()")
+        (self.folder / "slow").touch()
+        self.js("$('#go').click()")
+        self.wait_until((self.folder / "creating").exists, "The creation did not start")
+        self.wait_until(lambda: self.tell("creating"), "The app does not know about the creation")
+        self.tell("quit")
+        self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
+
+    def wait_until_app_ends(self):
+        self.assertEqual(self.app.wait(timeout=10), 0)
+
+    def test_quit_during_a_creation_waits_until_the_timeline_is_finished(self):
+        self.quit_during_creation()
+        self.tell("quit")  # Quit twice is the same as once.
+        time.sleep(self.LONG_CREATION)
+        self.assertIsNone(self.app.poll())
+        self.assertFalse((self.folder / "finished").exists())
+        (self.folder / "slow").unlink()
+        self.wait_until_app_ends()
+        self.assertTrue((self.folder / "finished").exists())
+
+    def test_failed_creation_shows_its_error_and_the_app_stays_open_until_the_next_quit(self):
+        self.quit_during_creation()
+        self.tell("quit")
+        (self.folder / "fail").touch()
+        (self.folder / "slow").unlink()
+        self.wait_until(self.dialog, "There is no error")
+        self.assertEqual(self.dialog(), ["The timeline was not created", "It went wrong.", "Close"])
+        self.assertIsNone(self.tell("title"))
+        self.assertFalse(self.tell("creating"))
+        self.tell("quit")
+        self.wait_until_app_ends()
+
+    def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
+        self.show_clip("one", 1)
+        self.js("decide('no'); askCreate()")
+        self.edit("a", "b", "c")
+        (self.folder / "hold").touch()
+        self.js("$('#go').click()")
+        self.wait_until(lambda: self.tell("creating"), "The app does not know about the creation")
+        self.tell("quit")
+        self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
+        (self.folder / "hold").unlink()
+        self.wait_until(self.dialog, "The page does not ask again")
+        self.assertIn("The timeline changed in Resolve", self.dialog()[1])
+        self.assertIsNone(self.tell("title"))
+        self.assertFalse((self.folder / "creating").exists())
+
+    def test_quit_does_not_wait_for_a_question_or_a_read(self):
+        self.show_clip("one", 1)
+        self.js("decide('no'); askCreate()")
+        (self.folder / "hold").touch()
+        self.js("void load(data.timeline)")
+        self.tell("quit")
+        self.wait_until_app_ends()
+
+    def test_app_does_not_wait_for_ever_if_the_page_crashes_during_a_creation(self):
+        """Python finishes the timeline without the app."""
+        self.quit_during_creation()
+        self.app.stdin.write("crash\n")
+        self.app.stdin.flush()
+        self.wait_until_app_ends()
 
     def edit(self, *clips):
         """Edit the timeline in Resolve. A clip is its name, or its name and what is not the usual about it."""

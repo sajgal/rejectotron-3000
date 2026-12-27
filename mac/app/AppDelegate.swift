@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The window. It shows the page with the clips, or a message in place of it.
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private static let downloadPage = URL(string: "https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion")!
 
+    let quitting = Quitting()
     private var window: NSWindow!
     private let page = Page()
     private let watcher = ResolveWatcher()
@@ -12,8 +13,14 @@ import SwiftUI
     private var server: PythonServer?
     private var message: Message?
     private var lastCase: ResolveCase?
+    /// Whether a creation failed and the clips were not shown since. The page has the error, and a message may cover it.
+    private var hasFailedCreation = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let first = FirstCopy.find() {
+            FirstCopy.bringToFront(first)
+            return
+        }
         NSWindow.allowsAutomaticWindowTabbing = false // Leaves the tab items out of the menus.
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 860),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -23,13 +30,22 @@ import SwiftUI
         window.contentMinSize = NSSize(width: 800, height: 560)
         window.contentView = page.web
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(page.web)
         NSApp.activate()
 
         page.onStarted = { [weak self] in self?.watcher.checkNow() }
-        page.onCreating = { [weak self] in self?.watcher.isPaused = $0 }
+        page.onCreation = { [weak self] in self?.creation($0) }
+        quitting.onWait = { [weak self] in
+            self?.show(message: .finishing)
+            self?.bringToFront() // The window may be in the Dock or hidden.
+        }
+        quitting.onStay = { [weak self] in
+            self?.show(message: self?.lastCase?.message)
+            NSApp.requestUserAttention(.informationalRequest)
+        }
         page.onOpen = { NSWorkspace.shared.open($0) }
         watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
         watcher.onCase = { [weak self] in self?.show($0) }
@@ -37,7 +53,20 @@ import SwiftUI
         watcher.start()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Closing the window quits the app. The window stays until the app may quit.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        testLog("quit: asked, \(quitReason)")
+        return quitting.reply()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        testLog("quit: ends")
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         page.checkAgain()
@@ -55,7 +84,23 @@ import SwiftUI
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
         page.show(found)
-        show(message: found.message)
+        var message = found.message
+        if message == nil { hasFailedCreation = false }
+        if let text = message?.text, hasFailedCreation { message?.text = "The timeline was not created. " + text }
+        show(message: message)
+    }
+
+    private func creation(_ news: Creation) {
+        hasFailedCreation = news == .failed
+        quitting.creation(news)
+        watcher.isPaused = news == .started
+    }
+
+    private func bringToFront() {
+        NSApp.unhide(nil)
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     /// Shows a message in place of the page, or the page if there is none.
@@ -113,8 +158,16 @@ import SwiftUI
 
     /// Python does not run, so the state of Resolve does not matter any more.
     private func stop(_ message: Message) {
+        quitting.creation(.failed) // Nobody else may say so any more.
         watcher.stop()
         page.cover()
         show(message: message)
+    }
+
+    /// For the test log: who asked the app to quit. macOS gives a reason at a logout, a restart and a shutdown.
+    private var quitReason: String {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEQuitApplication else { return "by the user" }
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.typeCodeValue
+        return "by an event" + (reason.map { " with the reason " + NSFileTypeForHFSTypeCode($0) } ?? "")
     }
 }
