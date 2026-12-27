@@ -8,6 +8,7 @@ Run: python3 test_server.py
 import http.client
 import json
 import os
+import select
 import shutil
 import socket
 import struct
@@ -277,7 +278,7 @@ class ServerTest(unittest.TestCase):
         self.write_at_once("clips.json", clips)
 
     def wait_until(self, happened, message):
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 10
         while not happened():
             self.assertLess(time.monotonic(), deadline, message)
             time.sleep(0.02)
@@ -418,7 +419,12 @@ class AppTest(ServerTest):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("POST", "/api/create", body, {"Host": "localhost:%d" % self.port, "Cookie": self.cookie, "X-Select-Tool": "1"})
         self.addCleanup(connection.close)
-        self.wait_until((self.folder / "started").exists, "The creation did not start")
+        started = self.folder / "started"
+        answered = lambda: select.select([connection.sock], [], [], 0)[0]
+        self.wait_until(lambda: started.exists() or answered(), "The creation did not start, and the server gave no answer")
+        if not started.exists():
+            response = connection.getresponse()
+            self.fail("The creation did not start. The server answered %d: %s" % (response.status, response.read().decode()))
         return process
 
     def unfinished(self):
@@ -617,18 +623,22 @@ class TimelineEditTest(ServerTest):
         self.addCleanup(thread.join, 10)
         return thread
 
-    def test_still_frames_do_not_wait_for_the_check_of_a_long_timeline(self):
+    def check_that_still_frames_do_not_wait_for(self, path):
+        """This takes seconds, so each path has its own case. test_all.py can then run them at the same time."""
         self.edit(**{"clip%d" % n: [1000 + n * 24, 1024 + n * 24, 0, 24, 100] for n in range(200)})
         self.delay(0.002)
-        for path in ("/api/resolve?timeline=timeline-1", "/api/clips?timeline=timeline-1"):
-            with self.subTest(path):
-                check = self.in_background(lambda: self.get(path))
-                time.sleep(0.6)  # Long enough to be past the list of the clips.
-                started = time.monotonic()
-                self.strip("clip%d:0-24" % (len(path) % 7))
-                self.assertLess(time.monotonic() - started, 0.7)
-                self.assertTrue(check.is_alive(), "The check was too fast for this test")
-                check.join(10)
+        reading = self.in_background(lambda: self.get(path))
+        time.sleep(0.6)  # Long enough to be past the list of the clips.
+        started = time.monotonic()
+        self.strip("clip4:0-24")
+        self.assertLess(time.monotonic() - started, 0.7)
+        self.assertTrue(reading.is_alive(), "Reading the clips was too fast for this test")
+
+    def test_still_frames_do_not_wait_for_the_check_of_a_long_timeline(self):
+        self.check_that_still_frames_do_not_wait_for("/api/resolve?timeline=timeline-1")
+
+    def test_still_frames_do_not_wait_for_the_update_of_a_long_timeline(self):
+        self.check_that_still_frames_do_not_wait_for("/api/clips?timeline=timeline-1")
 
     def test_decisions_and_previews_do_not_wait_while_a_call_to_resolve_hangs(self):
         self.get("/api/session")
