@@ -5,6 +5,7 @@ import Foundation
 @MainActor final class Screen {
     let page = Page()
     let quitting = Quitting()
+    let python = PythonKeeper()
     /// The message in place of the page, or nil if the page is shown.
     private(set) var message: Message?
     /// Called when another message or the page has to appear.
@@ -15,27 +16,40 @@ import Foundation
     var onWait: (() -> Void)?
     /// Called when the app stays open after a Quit, because there is no clean timeline.
     var onStay: (() -> Void)?
+    /// Called when ask() should run now: it starts Python again after a stop, and Python can answer once it is ready.
+    var onAsk: (() -> Void)?
 
     private var lastCase: ResolveCase?
-    private var isCreating = false
 
     init() {
         page.onCreation = { [weak self] in self?.creationChanged(to: $0) }
         quitting.onWait = { [weak self] in
-            self?.show(message: .finishing)
+            self?.update()
             self?.onWait?()
         }
         quitting.onStay = { [weak self] in
-            self?.show(message: self?.lastCase?.message)
+            self?.update()
             self?.onStay?()
         }
+        python.onReady = { [weak self] port, secret in
+            self?.page.open(port: port, secret: secret)
+            self?.onAsk?()
+        }
+        python.onStop = { [weak self] in self?.pythonStopped() }
+    }
+
+    /// Asks Python about Resolve, and starts it first if it does not run. Nil if there is no answer yet.
+    func ask(_ files: () throws -> PythonFiles) async -> ResolveAnswer? {
+        python.start(files)
+        guard let answer = await python.askAboutResolve(timelines: page.timelines), !page.isOutdated(answer) else { return nil }
+        return answer
     }
 
     func show(_ found: ResolveCase) {
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
         page.show(found)
-        show(message: page.explain(found.message))
+        update()
     }
 
     /// The user wants the timeline that is open in Resolve in place of the deleted one. The answer is whether that applies.
@@ -47,20 +61,26 @@ import Foundation
         return true
     }
 
-    /// Python does not run any more, and this message says so.
-    func stop(_ message: Message) {
-        if isCreating { creationChanged(to: .notCreated) } // The page may not have reported it yet.
-        page.cover()
-        show(message: page.explain(message))
+    /// After a click on "Try Again".
+    func tryAgain() {
+        python.tryAgain()
+        update()
+        onAsk?()
+    }
+
+    private func pythonStopped() {
+        page.pythonStopped()
+        update()
+        if !python.hasGivenUp { onAsk?() }
     }
 
     private func creationChanged(to state: CreationState) {
         quitting.creationChanged(to: state)
-        isCreating = state == .started
-        onCreating?(isCreating)
+        onCreating?(state == .started)
     }
 
-    private func show(message: Message?) {
+    private func update() {
+        let message = quitting.isWaiting ? .finishing : page.explain(python.hasGivenUp ? .stoppedWorking : lastCase?.message)
         guard message != self.message else { return }
         self.message = message
         onChange?(message)

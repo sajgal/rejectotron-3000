@@ -18,6 +18,8 @@ Open the app and Resolve in any order. If the app cannot show clips, the window 
 
 Closing the window quits the app. If a clean timeline is being created, the window says "Finishing your clean timeline", and the app quits once it is done. If the creation fails, the app shows the error and stays open. If you force the app to quit during the creation, its Python process finishes the timeline and then ends. If Resolve hangs during the creation, force Resolve to quit. The creation then fails, and you can quit the app.
 
+If the app's Python process stops by itself, the app starts it again and returns to the same timeline and clip. If the last decision was not saved, it returns to that clip, without the decision. It does this up to 3 times in 5 minutes. After that, a message says that Rejectotron 3000 stopped working, and "Try Again" starts over. If Python stops while it creates a clean timeline, the app does not create it again. It says that the timeline was not created and asks whether to delete the unfinished one.
+
 One copy of the app runs at a time. A second one brings the window of the first to the front and quits. A test build and the public app count as two apps, so both can run at once.
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
@@ -105,7 +107,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 
@@ -177,7 +179,7 @@ A test build can show the screens for a missing or old Resolve without a change 
 open --env FAKE_RESOLVE=/tmp/fake-resolve "build/test/Rejectotron 3000.app"
 ```
 
-A test build writes a log to standard error: each new state of Resolve, each event from the page and each step of quitting, with the time. It has IDs, and no clip, project or file names. The public app writes nothing. To write the log to a file:
+A test build writes a log to standard error: each new state of Resolve, each event from the page, each start and stop of Python with its process ID, and each step of quitting, with the time. It has IDs, and no clip, project or file names. The public app writes nothing. To write the log to a file:
 
 ```bash
 open --stderr /tmp/rejectotron.log "build/test/Rejectotron 3000.app"

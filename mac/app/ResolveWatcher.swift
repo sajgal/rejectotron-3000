@@ -23,7 +23,7 @@ import AppKit
     private static let identifier = "com.blackmagic-design.DaVinciResolve"
     private var check = ResolveCheck()
     private var isAsking = false
-    private var isStopped = false
+    private var asksAgain = false
     private var timer: Timer?
     /// When each running copy was first seen, for one that macOS has no start time for.
     private var firstSeen: [pid_t: Date] = [:]
@@ -41,15 +41,8 @@ import AppKit
         checkNow()
     }
 
-    /// Stops for good.
-    func stop() {
-        timer?.invalidate()
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
-        isStopped = true
-    }
-
     @objc func checkNow() {
-        guard !isPaused, !isStopped else { return }
+        guard !isPaused else { return }
         let resolve = findRunning()
         decide(answer: nil)
         // An answer can take seconds. The next checks still look at the app itself meanwhile.
@@ -58,11 +51,21 @@ import AppKit
         Task {
             let answer = await ask(url)
             isAsking = false
+            if asksAgain {
+                asksAgain = false
+                Task { checkNow() } // After what is left to do with this answer.
+            }
             // The answer may be about a copy that has quit since.
-            guard !isPaused, !isStopped, let answer, findRunning()?.processIdentifier == resolve.processIdentifier else { return }
+            guard !isPaused, let answer, findRunning()?.processIdentifier == resolve.processIdentifier else { return }
             decide(answer: answer)
             if let timeline = answer.timeline, let listId = answer.listId { onList?(timeline, listId) }
         }
+    }
+
+    /// Checks now, and asks again even if the last question has no answer yet.
+    func askNow() {
+        asksAgain = isAsking
+        checkNow()
     }
 
     /// Checks again, and says at once if no timeline is open. Call this only after a click.

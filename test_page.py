@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try the page in the app's own web view, with Page.swift, Screen.swift, Quitting.swift, ResolveCheck.swift and a stand-in for Resolve.
+"""Try the page in the app's own web view, with the Swift files that need no window, and a stand-in for Resolve.
 
 You see no window. Resolve is not needed.
 
@@ -9,8 +9,11 @@ Add a case by writing a test in PageTest. tell() sends a command to the app's si
 page shows. The files that STAND_IN describes change the stand-in for Resolve. A failed test prints the log of the app's side.
 """
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -26,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 # timelines with the same clips, "timeline-of-ID" and "second-of-ID". The first is open, or the second while the file "second"
 # exists. While the file "deleted" exists, the first ones are deleted. While the file "hold" exists, reading a timeline waits,
 # and the file "reading" says that it does. A creation goes on while the file "slow" exists. It fails if the file "fail" exists.
-# Otherwise it writes the file "finished", and the clean timeline is the second one.
+# Otherwise it writes the file "finished", and the clean timeline is the second one. Meanwhile "clean-of-ID" is unfinished.
 STAND_IN = """
 import pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
@@ -58,9 +61,16 @@ def other_items_count(everything, judged, each):
         time.sleep(0.01)
     return 0
 
+def has_unfinished_name(timeline):
+    return timeline.GetUniqueId().startswith("clean")
+
+Project.GetTimelineFromUniqueId = lambda self, timeline_id: Timeline(timeline_id)
+
 def create_clean_timeline(project, original, rejected, remember, forget):
+    remember("clean-of-" + project.GetUniqueId())
     while (FOLDER / "slow").exists():
         time.sleep(0.01)
+    forget("clean-of-" + project.GetUniqueId())
     if (FOLDER / "fail").exists():
         raise ResolveError("It went wrong.")
     (FOLDER / "finished").touch()
@@ -78,7 +88,13 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   title              the title of the message in place of the page, or null
 #   text               the text of that message, or null
 #   closed             Resolve is closed, so a message appears in place of the page
-#   stop               Python has stopped
+#   python JSON        the app starts Python itself from now on. The list has the program, the code, both data folders and the
+#                      preview program
+#   check              what the app does every 2 seconds. The answer is the title of the message in place of the page, or null
+#   running            the process ID of Python and the secrets in the cookies of the page, or null if Python is not ready
+#   try again          the user clicks "Try Again"
+#   later SECONDS      the clock that counts the restarts goes on by this much
+#   end network        end WebKit's process for requests
 #   reload             what Reload in the right-click menu does
 #   crash              end WebKit's process for the page
 #   return             the user comes back to the window
@@ -111,6 +127,16 @@ app.delegate = delegate
 var opened: [String] = []
 page.onOpen = { opened.append($0.absoluteString) }
 
+var files: PythonFiles?
+var later: TimeInterval = 0
+screen.python.now = { ProcessInfo.processInfo.systemUptime + later }
+
+@MainActor func use(_ found: ResolveAnswer) {
+    let process = ResolveProcess(id: 1, age: 100)
+    if let next = check.next(version: "22", process: process, answer: found, now: ProcessInfo.processInfo.systemUptime) { screen.show(next) }
+    if let timeline = found.timeline, let listId = found.listId { page.compare(timeline: timeline, listId: listId) }
+}
+
 func answer(_ value: Any) {
     print(String(data: try! JSONSerialization.data(withJSONObject: ["answer": value]), encoding: .utf8)!)
     fflush(stdout)
@@ -127,7 +153,14 @@ func answer(_ value: Any) {
 }
 
 @MainActor func run() async throws {
-    for try await line in FileHandle.standardInput.bytes.lines {
+    // FileHandle.bytes reads one pipe at a time in the whole process, and PythonServer uses it for the output of Python.
+    let commands = AsyncStream<String> { commands in
+        Thread.detachNewThread {
+            while let line = readLine() { commands.yield(line) }
+            commands.finish()
+        }
+    }
+    for await line in commands {
         let part = line.split(separator: " ", maxSplits: 1).map(String.init)
         switch part[0] {
         case "open":
@@ -140,13 +173,7 @@ func answer(_ value: Any) {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let found = try decoder.decode(ResolveAnswer.self, from: Data(part[1].utf8))
-            if !page.isOutdated(found) {
-                let process = ResolveProcess(id: 1, age: 100)
-                if let next = check.next(version: "22", process: process, answer: found, now: ProcessInfo.processInfo.systemUptime) {
-                    screen.show(next)
-                }
-                if let timeline = found.timeline, let listId = found.listId { page.compare(timeline: timeline, listId: listId) }
-            }
+            if !page.isOutdated(found) { use(found) }
             answer(screen.message?.title ?? NSNull())
         case "click": answer(screen.showOpenTimeline())
         case "creating": answer(creating)
@@ -157,7 +184,22 @@ func answer(_ value: Any) {
         case "title": answer(screen.message?.title ?? NSNull())
         case "text": answer(screen.message?.text ?? NSNull())
         case "closed": screen.show(.closed); answer(true)
-        case "stop": screen.stop(Message(title: "Stopped", text: "Sorry.")); answer(true)
+        case "python":
+            let paths = try JSONDecoder().decode([String].self, from: Data(part[1].utf8)).map { URL(fileURLWithPath: $0) }
+            files = PythonFiles(python: paths[0], code: paths[1], decisions: paths[2], previews: paths[3], previewProgram: paths[4])
+            page.pythonStopped() // The one that the test started.
+            answer(true)
+        case "check":
+            if let found = await screen.ask({ files! }) { use(found) }
+            answer(screen.message?.title ?? NSNull())
+        case "running":
+            let cookies = await page.web.configuration.websiteDataStore.httpCookieStore.allCookies()
+            if let server = screen.python.server, page.isStarted { answer([server.processId, cookies.map(\\.value)]) } else { answer(NSNull()) }
+        case "try": screen.tryAgain(); answer(true)
+        case "later": later += TimeInterval(part[1])!; answer(true)
+        case "end":
+            kill(page.web.configuration.websiteDataStore.value(forKey: "_networkProcessIdentifier") as! pid_t, SIGKILL)
+            answer(true)
         case "return": page.checkAgain(); answer(true)
         case "opened": answer(opened)
         case "reload": await untilStarted { _ = page.web.reload() }; answer(true)
@@ -200,7 +242,8 @@ class PageTest(test_server.ServerTest):
         cls.driver = Path(folder.name) / "page-driver"
         main = Path(folder.name) / "main.swift"
         main.write_text(DRIVER)
-        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "Quitting.swift", "ResolveCheck.swift", "Screen.swift", "TestLog.swift")]
+        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "PythonKeeper.swift", "PythonServer.swift", "Quitting.swift", "ResolveCheck.swift",
+                                                         "Screen.swift", "TestLog.swift")]
         target = ["-swift-version", "6", "-target", "arm64-apple-macos15.0", "-D", "TEST_BUILD"]
         subprocess.run(["swiftc", *target, *sources, main, "-o", cls.driver], check=True)
         cls.real_program = Path(folder.name) / "make-preview"
@@ -216,7 +259,7 @@ class PageTest(test_server.ServerTest):
         with (self.code / "resolve_ops.py").open("a") as code:
             code.write(STAND_IN)
         self.set_project("one")
-        self.ready_app()
+        self.python = self.ready_app()
         self.log = (self.folder / "log").open("w+")
         self.addCleanup(self.close_log)
         self.app = test_server.start_process([self.driver], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
@@ -231,7 +274,7 @@ class PageTest(test_server.ServerTest):
         self.app.stdout.close()
 
     def close_log(self):
-        if not self._outcome.success:
+        if any(error for _, error in self._outcome.errors):  # "success" is always true during a cleanup.
             self.log.seek(0)
             print("Log of the app's side in %s:\n%s" % (self.id(), self.log.read()))
         self.log.close()
@@ -359,7 +402,7 @@ class PageTest(test_server.ServerTest):
     def test_message_says_that_the_timeline_was_not_created_until_the_clips_are_back(self):
         """A Resolve that quits still says for a moment that it is ready, but the page cannot read the timeline any more."""
         self.quit_during_creation()
-        self.js("window.realFetch = fetch; window.fetch = (path, o) => path.startsWith('/api/session') ? Promise.reject() : realFetch(path, o)")
+        self.js("window.realFetch = fetch; window.fetch = (path, o) => path.startsWith('/api/session') ? Response.json({ error: 'gone' }, { status: 409 }) : realFetch(path, o)")
         (self.folder / "fail").touch()
         (self.folder / "slow").unlink()
         self.wait_until(self.dialog, "There is no error")
@@ -374,19 +417,261 @@ class PageTest(test_server.ServerTest):
         self.tell("closed")
         self.assertEqual(self.tell("text"), closed)
 
-    def stop_during_creation(self):
-        self.tell("stop")
-        self.assertEqual((self.tell("title"), self.tell("text")), ("Stopped", "The timeline was not created. Sorry."))
-        self.assertFalse(self.tell("creating"))
-        self.assertIsNone(self.app.poll())
+    def start_by_app(self):
+        """From here on, the app starts Python itself, as in the built app. Python stops for good with the app's side."""
+        self.python.kill()
+        self.tell("python " + json.dumps([str(p) for p in (sys.executable, self.code, self.data, self.previews, self.program)]))
+        self.wait_for_python()
 
-    def test_stop_of_python_during_a_creation_says_that_there_is_no_timeline(self):
-        self.start_creation()
-        self.stop_during_creation()
+    def app_check(self):
+        """What the app does every 2 seconds. The result is the title of the message in place of the clips."""
+        return self.tell("check")
+
+    def wait_for_python(self):
+        """Go on with the checks until the page of a new Python is ready. Returns the process ID and the secrets in the cookies."""
+        self.wait_until(lambda: (self.app_check(), self.tell("running"))[1], "Python does not run")
+        return self.tell("running")
+
+    def show_clip_by_app(self, project, number):
+        self.start_by_app()
+        self.set_project(project)
+        self.app_check()
+        self.wait_for_timeline("timeline-of-" + project)
+        self.js("show(%d)" % number)
+        self.wait_for_clip(CLIPS[number]["id"])
+
+    def crash_python(self):
+        """Python stops by itself, and the app knows it."""
+        process, _ = self.tell("running")
+        os.kill(process, signal.SIGKILL)
+        self.wait_until(lambda: not self.tell("running"), "The app does not know that Python has stopped")
+
+    def return_to_clip(self, clip):
+        """After a restart, the page shows this clip again."""
+        self.wait_for_python()
+        self.app_check()
+        self.wait_for_clip(clip)
+
+    def test_app_starts_python_again_and_returns_to_the_clip(self):
+        self.show_clip_by_app("one", 2)
+        old_process, [old_secret] = self.tell("running")
+        self.crash_python()
+        self.assertIsNone(self.look()["clip"])
+        self.assertIsNone(self.tell("title"))
+        self.return_to_clip("c")
+        self.assertEqual(self.look()["timeline"], "timeline-of-one")
+        process, [secret] = self.tell("running")
+        self.assertNotEqual(process, old_process)
+        self.assertNotEqual(secret, old_secret)
+        self.js("decide('yes')")
+        self.wait_until(lambda: (self.data / "timeline-of-one.json").exists(), "The new Python does not save")
+
+    STOPPED = "Rejectotron 3000 stopped working."
+
+    def test_message_appears_after_three_restarts_until_the_user_tries_again(self):
+        self.show_clip_by_app("one", 2)
+        for _ in range(2):  # "Try Again" sets the count back to zero.
+            for _ in range(3):
+                self.crash_python()
+                self.return_to_clip("c")
+            self.crash_python()
+            self.assertEqual((self.tell("title"), self.tell("text")), (self.STOPPED, "Your decisions are saved."))
+            self.assertEqual(self.app_check(), self.STOPPED)
+            self.assertIsNone(self.tell("running"))
+            self.tell("closed")
+            self.assertEqual(self.tell("title"), self.STOPPED)
+            self.tell("show one")
+            self.tell("try again")
+            self.assertIsNone(self.tell("title"))
+            self.return_to_clip("c")
+
+    def test_only_restarts_of_the_last_five_minutes_count(self):
+        self.show_clip_by_app("one", 2)
+        for seconds in (0, 100, 100, 101, 100):
+            self.tell("later %d" % seconds)
+            self.crash_python()
+            self.assertIsNone(self.tell("title"))
+            self.return_to_clip("c")
+        self.tell("later 98")  # The third of these restarts was 299 seconds ago.
+        self.crash_python()
+        self.assertEqual(self.tell("title"), self.STOPPED)
+
+    def test_start_that_fails_counts_as_a_stop(self):
+        starts = self.folder / "starts"
+        self.write_program(self.folder / "ends", '#!/bin/bash\necho start >> "%s"' % starts)
+        for name, count in (("ends", 4), ("missing", None)):
+            with self.subTest(name):
+                self.tell("python " + json.dumps([str(self.folder / name), *map(str, (self.code, self.data, self.previews, self.program))]))
+                self.wait_until(lambda: self.app_check() == self.STOPPED, "The app does not give up")
+                if count:
+                    self.assertEqual(starts.read_text().splitlines(), ["start"] * count)
+                self.tell("try again")
+        self.start_by_app()
+
+    def test_clip_whose_decision_was_not_saved_comes_back_without_it(self):
+        self.show_clip_by_app("one", 0)
+        self.js("decide('yes')")
+        self.wait_until(lambda: self.read_log().count("page: decided") == 1, "The decision was not saved")
+        process, _ = self.tell("running")
+        os.kill(process, signal.SIGSTOP)  # Python gets the next two decisions and never answers.
+        self.js("decide('no'); decide('yes')")
+        self.assertEqual(self.look()["clip"], "d")
+        self.crash_python()
+        self.return_to_clip("b")
+        self.assertEqual(self.decisions(), {"a": "yes"})
+        self.assertIsNone(self.dialog())
+        self.js("decide('no')")
+        self.wait_until(lambda: self.read_log().count("page: decided") == 2, "The decision was not saved")
+        self.crash_python()
+        self.return_to_clip("c")
+        self.assertEqual(self.decisions(), {"a": "yes", "b": "no"})
+
+    def test_decision_that_was_saved_without_an_answer_is_shown(self):
+        with (self.code / "select_tool.py").open("a") as code:
+            code.write("\nsave = decide\ndef decide(body):\n    save(body)\n    time.sleep(60)\n")
+        self.show_clip_by_app("one", 1)
+        self.js("decide('no')")
+        self.wait_until(lambda: (self.data / "timeline-of-one.json").exists(), "The decision was not saved")
+        self.crash_python()
+        self.return_to_clip("b")
+        self.assertEqual(self.decisions(), {"b": "no"})
+
+    def test_decision_without_an_answer_is_not_shown_as_saved_while_python_runs(self):
+        """WebKit has its own process for requests. If that ends, Python still runs."""
+        self.show_clip_by_app("one", 1)
+        process, _ = self.tell("running")
+        os.kill(process, signal.SIGSTOP)
+        self.js("decide('no')")
+        self.tell("end network")
+        self.wait_until(lambda: not self.tell("running"), "The page does not say that it got no answer")
+        os.kill(process, signal.SIGCONT)
+        self.return_to_clip("b")
+        self.assertEqual(self.tell("running")[0], process)
+        saved = self.data / "timeline-of-one.json"
+        self.assertEqual(self.decisions(), json.loads(saved.read_text())["decisions"] if saved.exists() else {})
+
+    CUT = ["The timeline was not created", "Rejectotron 3000 stopped before it was finished, and has started again. Your original timeline did not change.", "Close"]
+    ASK = ["Delete \"Name of clean-of-one\"?", "This clean timeline was never finished. It may still hold rejected clips.",
+           "Your original timeline did not change.", "Keep it", "Delete it"]
+
+    def reject_and_create(self):
+        """The user rejects clip b and starts a creation that waits after it has saved the ID of the unfinished timeline."""
+        self.show_clip_by_app("one", 1)
+        self.reject_and_create_here()
+
+    def reject_and_create_here(self):
+        (self.folder / "slow").touch()
+        self.js("decide('no')")
+        self.wait_until(lambda: "page: decided" in self.read_log(), "The decision was not saved")
+        self.js("askCreate(); $('#go').click()")
+        self.wait_until((self.data / "unfinished timelines.json").exists, "The creation did not start")
+        self.assertTrue(self.tell("creating"))
+
+    def see_cut_creation(self):
+        """The page says that there is no timeline, then asks about the unfinished one, and nothing is created again."""
+        self.wait_until(self.dialog, "The page says nothing")
+        self.assertEqual(self.dialog(), self.CUT)
+        self.js("$('#cancel').click()")
+        self.wait_until(self.dialog, "The page does not ask")
+        self.assertEqual(self.dialog(), self.ASK)
+        self.assertEqual(self.look()["clip"], "c")
+        self.assertFalse(self.tell("creating"))
+        self.assertFalse((self.folder / "finished").exists())
+
+    def test_creation_that_python_did_not_finish_is_not_tried_again(self):
+        self.reject_and_create()
+        self.crash_python()
+        self.assertFalse(self.tell("creating"))
+        (self.folder / "slow").unlink()
+        self.return_to_clip("c")
+        self.see_cut_creation()
+        self.js("$('#cancel').click()")
+        self.wait_until(lambda: (self.data / "unfinished timelines.json").read_text() == "{}", "The answer was not saved")
+        self.crash_python()  # The next restart has nothing to say about it.
+        self.return_to_clip("c")
+        self.assertIsNone(self.dialog())
 
     def test_app_stays_open_if_python_stops_while_it_waits_to_quit(self):
-        self.quit_during_creation()
-        self.stop_during_creation()
+        self.reject_and_create()
+        self.tell("quit")
+        self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
+        self.crash_python()
+        self.assertIsNone(self.tell("title"))
+        self.return_to_clip("c")
+        self.see_cut_creation()
+        self.tell("quit")
+        self.wait_until_app_ends()
+
+    def test_message_after_a_creation_without_python_says_that_there_is_no_timeline(self):
+        self.reject_and_create()
+        self.crash_python()
+        self.tell("closed")
+        closed = "The timeline was not created. Open Resolve, then open your project and its timeline."
+        self.assertEqual(self.tell("text"), closed)
+        self.wait_until(lambda: self.app_check() is None, "Python does not run")  # Resolve is open again.
+        self.tell("closed")
+        self.assertEqual(self.tell("text"), closed)
+        self.tell("show one")
+        self.wait_for_clip("c")
+        self.see_cut_creation()
+
+    def test_message_about_too_many_stops_says_that_there_is_no_timeline(self):
+        self.show_clip_by_app("one", 1)
+        for _ in range(3):
+            self.crash_python()
+            self.return_to_clip("b")
+        self.reject_and_create_here()
+        self.crash_python()
+        self.assertEqual((self.tell("title"), self.tell("text")), (self.STOPPED, "The timeline was not created. Your decisions are saved."))
+        self.tell("try again")
+        self.return_to_clip("c")
+        self.see_cut_creation()
+
+    def test_python_that_stops_under_a_message_runs_again_and_the_message_stays(self):
+        self.show_clip_by_app("one", 2)
+        self.tell("closed")
+        self.crash_python()
+        self.assertEqual(self.tell("title"), "DaVinci Resolve is closed")
+        self.return_to_clip("c")
+
+    def test_stop_during_a_change_of_the_project_and_with_an_open_question(self):
+        self.show_clip_by_app("one", 1)
+        self.js("decide('no'); askCreate()")
+        (self.folder / "hold").touch()
+        self.set_project("two")
+        self.app_check()
+        self.wait_until((self.folder / "reading").exists, "The other timeline is not being read")
+        self.crash_python()
+        (self.folder / "hold").unlink()
+        self.return_to_clip("a")
+        self.assertEqual(self.look(), {"timeline": "timeline-of-two", "clip": "a", "message": None, "dialog": False})
+        self.js("tell('A question', [], () => {})")
+        self.set_project("one")
+        self.crash_python()
+        self.assertFalse(self.look()["dialog"])
+        self.return_to_clip("c")
+
+    def test_nothing_from_the_old_page_changes_what_the_app_remembers(self):
+        self.show_clip_by_app("one", 2)
+        self.crash_python()
+        remembered = self.tell("timelines")
+        self.js("tellApp('place', { project: 'one', timeline: 'second-of-one', clip: 'a' });"
+                "tellApp('deciding', { number: 1, project: 'one', timeline: 'second-of-one', clip: 'a' }); tellApp('creating'); tellApp('started')")
+        self.assertEqual(self.tell("timelines"), remembered)
+        self.assertFalse(self.tell("creating"))
+        self.assertIsNone(self.tell("running"))
+        self.return_to_clip("c")
+        self.assertEqual(self.look()["timeline"], "timeline-of-one")
+
+    def test_reload_while_the_page_waits_for_answers_returns_to_the_clip(self):
+        self.show_clip_by_app("one", 2)
+        (self.folder / "hold").touch()
+        self.js("api('/api/session').then(() => {})")
+        self.wait_until((self.folder / "reading").exists, "Nothing is being read")
+        self.tell("reload")
+        (self.folder / "hold").unlink()
+        self.return_to_clip("c")
+        self.assertEqual(self.read_log().count("page: started"), 3)  # The first Python, the app's one and the reload.
 
     def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
         self.quit_during_creation("hold", "a", "b", "c")
@@ -451,16 +736,19 @@ class PageTest(test_server.ServerTest):
         self.assertEqual(self.js("return $('#counts').textContent"), "1 yes, 1 no, 4 undecided")
         self.assertEqual(self.js("return [...$('#bar').children].map(e => e.className.trim())"), ["yes", "", "no", "now", "", ""])
 
+    def read_log(self):
+        return (self.folder / "log").read_text()
+
     def last_event(self):
         """The last line of the app's log."""
-        return (self.folder / "log").read_text().splitlines()[-1]
+        return self.read_log().splitlines()[-1]
 
     def test_log_has_the_numbers_of_the_answers(self):
         self.show_clip("one", 0)
         self.js("decide('yes')")
         self.js("decide('no')")
         self.wait_for_clip("c")
-        self.wait_until(lambda: self.last_event().endswith("page: place one timeline-of-one c 1 yes 1 no"), "The log does not have them")
+        self.wait_until(lambda: "page: place one timeline-of-one c 1 yes 1 no" in self.read_log(), "The log does not have them")
 
     def test_clip_that_comes_back_with_an_undo_has_its_decision_again(self):
         self.show_clip("one", 1)
@@ -751,7 +1039,7 @@ class PageTest(test_server.ServerTest):
         (self.data / "timeline-of-two.json").write_text('{"decisions": {"b": "yes"}}')
         self.show_clip("one", 1)
         self.js("window.realFetch = fetch; window.fetch = (path, o) =>"
-                "path === '/api/decision' ? new Promise((_, reject) => window.fail = reject) : realFetch(path, o)")
+                "path === '/api/decision' ? new Promise(done => window.fail = () => done(Response.json({ error: 'no' }, { status: 409 }))) : realFetch(path, o)")
         self.js("decide('no')")
         self.set_project("two")
         self.check()

@@ -15,9 +15,19 @@ import WebKit
         let clip: String?
     }
 
+    private struct Unsaved {
+        let number: Int
+        let project: String
+        let place: Place
+    }
+
     /// What the page sends with tellApp in index.html.
     private enum Event: String {
         case started
+        /// Python gave no answer to a request. The page waits until it is loaded again.
+        case noAnswer = "no answer"
+        case deciding
+        case decided
         case reading
         case place
         case read
@@ -39,8 +49,12 @@ import WebKit
 
     /// The place in each project, by the ID of the project. It is kept while the app is open.
     private var places: [String: Place] = [:]
-    private var address: URLRequest?
-    private var isStarted = false
+    /// Decisions that Python has not answered yet, the oldest first.
+    private var unsaved: [Unsaved] = []
+    /// The port and the secret of the Python that runs, once it is ready.
+    private var address: (port: Int, secret: String)?
+    /// Whether the page can take calls.
+    private(set) var isStarted = false
     /// Whether the page is reading a timeline, because of show(project:) or by itself, such as after a choice in its menu.
     private var isReading = false
     /// Whether the page has to read a timeline before it is shown.
@@ -48,6 +62,8 @@ import WebKit
     private var isCovered = false
     /// The last creation, until the page has read a timeline since.
     private var creation: CreationState?
+    /// Whether Python stopped during a creation. The next timeline that the page reads comes with a message about it.
+    private var wasCreationCut = false
     /// The project of the timeline that the page read last.
     private var shownProject: String?
     /// The timeline that the app remembers in each project, by the ID of the project. The check asks about them.
@@ -75,15 +91,44 @@ import WebKit
             .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
             HTTPCookiePropertyKey("HttpOnly"): "TRUE",
         ])!
-        let address = URLRequest(url: URL(string: "http://localhost:\(port)/")!)
-        self.address = address
-        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [web] in web.load(address) }
+        address = (port, secret)
+        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in
+            if self?.address?.port == port { self?.load() } // Python may have stopped meanwhile.
+        }
+    }
+
+    private func load() {
+        if let address { web.load(URLRequest(url: URL(string: "http://localhost:\(address.port)/")!)) }
+    }
+
+    /// Hides the clips until open() has loaded the page from a new Python. What the old page still reports changes nothing.
+    func pythonStopped() {
+        leave()
+        address = nil
+        if creation == .started {
+            wasCreationCut = true
+            creationChanged(to: .notCreated)
+        }
+    }
+
+    /// The page will be loaded again, so it must not take any more decisions.
+    private func leave() {
+        if isStarted { call("cover()") }
+        isStarted = false
+        isReading = false
+        needsTimeline = true
+    }
+
+    /// The user returns to the first clip whose decision may not be saved. The page then shows what Python has saved.
+    private func returnToUnsaved() {
+        for decision in unsaved.reversed() { places[decision.project] = decision.place }
+        unsaved = []
     }
 
     /// WebKit would load the page again by itself, but without the SameSite=Strict cookie, and Python then refuses it.
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
         isStarted = false
-        if let address { web.load(address) }
+        load()
     }
 
     /// Shows the clips, or stops the video because a message covers the page.
@@ -94,7 +139,7 @@ import WebKit
     /// The message to show in place of the page. After a failed creation, it also says that there is no clean timeline, because it
     /// covers the error in the page.
     func explain(_ message: Message?) -> Message? {
-        creation == .notCreated || creation == .started ? message?.afterFailedCreation : message
+        creation == .notCreated || wasCreationCut ? message?.afterFailedCreation : message
     }
 
     /// Shows the clips. After a message, a failure or a change of the project, it reads the timeline and returns to the last
@@ -106,8 +151,8 @@ import WebKit
         needsTimeline = true
         isReading = true
         let place = places[project]
-        call("load(timeline, undefined, clip, project)",
-             ["timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project])
+        call("load(timeline, wasCreationCut ? tellCreationWasCut : undefined, clip, project)",
+             ["wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project])
     }
 
     /// Forgets the deleted timeline of this project and shows the one that is open in Resolve.
@@ -158,6 +203,7 @@ import WebKit
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.securityOrigin.port == address?.port else { return } // From a Python that has stopped.
         guard let body = message.body as? [String: Any], let name = body["event"] as? String,
               let event = Event(rawValue: name) else { return }
         testLog("page: " + ([name] + ["project", "timeline", "clip", "page"].compactMap { body[$0] as? String }
@@ -168,8 +214,19 @@ import WebKit
             isStarted = true
             isReading = false
             needsTimeline = true
+            returnToUnsaved()
             creationChanged(to: .unknown)
             onStarted?()
+        case .noAnswer:
+            // Python has probably stopped, and pythonStopped() follows. If it still runs, the page starts again and shows what is saved.
+            leave()
+            if let address { open(port: address.port, secret: address.secret) }
+        case .deciding:
+            guard let number = body["number"] as? Int, let project = body["project"] as? String,
+                  let timeline = body["timeline"] as? String, let clip = body["clip"] as? String else { return }
+            unsaved.append(Unsaved(number: number, project: project, place: Place(timeline: timeline, clip: clip)))
+        case .decided:
+            unsaved.removeAll { $0.number == body["number"] as? Int }
         case .reading:
             isReading = !isCovered // The page drops what it reads under a message.
         case .place:
@@ -179,7 +236,10 @@ import WebKit
         case .read:
             isReading = false
             needsTimeline = isCovered
-            if !isCovered { creation = nil }
+            if !isCovered {
+                creation = nil
+                wasCreationCut = false
+            }
         case .notRead:
             isReading = false
             needsTimeline = true

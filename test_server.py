@@ -988,6 +988,30 @@ class PreviewProgramTest(unittest.TestCase):
         locked.chmod(0)
         self.assertEqual(self.run_program(locked)[0], 1)
 
+    def test_program_ends_if_the_python_that_started_it_crashes(self):
+        film = self.folder / "endless.mov"
+        os.mkfifo(film)  # Nobody writes to it, so the program would wait for ever.
+        command = [str(part) for part in (self.program, film, 0, 24, 24.0, self.folder / "endless.part")]
+        code = "import subprocess, sys, time; print(subprocess.Popen(sys.argv[1:]).pid, flush=True); time.sleep(20)"
+        with start_process([sys.executable, "-c", code, *command], stdout=subprocess.PIPE, text=True) as python:
+            program = int(python.stdout.readline())
+            time.sleep(1)  # Time in which the program starts and opens the film.
+            os.kill(program, 0)
+            crashes = self.crash_reports()
+            python.kill()
+        deadline = time.monotonic() + 5
+        with self.assertRaises(ProcessLookupError, msg="The program still runs"):
+            while time.monotonic() < deadline:
+                os.kill(program, 0)
+                time.sleep(0.05)
+            os.kill(program, signal.SIGKILL)
+        time.sleep(2)  # macOS writes a report shortly after a crash.
+        self.assertEqual(self.crash_reports(), crashes, "The program did not end in order")
+
+    @staticmethod
+    def crash_reports():
+        return sorted(p.name for p in (Path.home() / "Library/Logs/DiagnosticReports").glob("make-preview*"))
+
     def test_raw_film_without_the_player_gives_code_5(self):
         film = self.folder / "film.braw"
         film.write_text("no film")

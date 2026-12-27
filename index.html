@@ -122,7 +122,7 @@ let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, read
 let isShown = false, updating = false; // Whether the timeline is read and nothing covers it, and whether an edit in Resolve is being read.
 const lastPlaces = new Map(); // Timeline -> its clips, the current one and the view when the page last had clips. An edit may remove that one.
 let secondsToRead = 6, switchTimer;
-let soundOn = true, previewSpeed = 1;
+let soundOn = true, previewSpeed = 1, decisionCount = 0;
 const stripCache = new Map(); // By the key of the clip
 
 // Sends an event to the Mac app, which handles it in Page.swift. The terminal script has no app.
@@ -131,10 +131,16 @@ const tellApp = (event, details) => app?.postMessage({ event, ...details });
 
 async function api(path, body) {
   const options = body ? { method: 'POST', headers: { 'X-Select-Tool': '1' }, body: JSON.stringify(body) } : {};
-  let response;
-  try { response = await fetch(path, options); }
-  catch { throw new Error('Rejectotron 3000 has stopped. Start it again.'); }
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch(path, options);
+    result = await response.json();
+  } catch {
+    if (!app) throw new Error('Rejectotron 3000 has stopped. Start it again.');
+    // The app starts Python again if it has stopped, and then loads this page again. Until then, nothing goes on here.
+    tellApp('no answer');
+    return new Promise(() => {});
+  }
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
@@ -364,7 +370,11 @@ async function decide(value) {
   const old = decision(clip), next = old === value ? null : value;
   if (next) data.decisions[clip.id] = next; else delete data.decisions[clip.id];
   refresh();
-  const saved = api('/api/decision', { timeline: data.timeline, clip: clip.id, value: next });
+  const number = ++decisionCount;
+  // If Python stops before it answers, the app returns to this clip.
+  tellApp('deciding', { number, project: data.project_id, timeline: data.timeline, clip: clip.id });
+  const saved = api('/api/decision', { timeline: data.timeline, clip: clip.id, value: next })
+    .finally(() => tellApp('decided', { number }));
   if (next) { if (now + 1 < data.clips.length) show(now + 1); else setView('grid'); }
   try { await saved; }
   catch (error) {
@@ -453,6 +463,11 @@ function askCreate(changed) {
   lines.push('Don\'t edit in Resolve until this finishes.');
   const shown = { timeline: data.timeline, clips: data.clips, others: data.others };
   tell(`Create "${data.next}"?`, lines, () => runCreate(shown));
+}
+
+// The app calls load with this after Python stopped during a creation.
+function tellCreationWasCut(isLoaded) {
+  if (isLoaded) tell('The timeline was not created', ['Rejectotron 3000 stopped before it was finished, and has started again. Your original timeline did not change.']);
 }
 
 // Sends exactly what the question was about, so Python can tell whether the timeline changed since.

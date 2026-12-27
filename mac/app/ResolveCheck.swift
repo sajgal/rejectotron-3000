@@ -147,10 +147,13 @@ struct Message: Equatable {
         case openResolve = "Open Resolve"
         case showResolve = "Show Resolve"
         case showOpenTimeline = "Show the open timeline"
+        case tryAgain = "Try Again"
     }
 
     /// The window shows this after the user has quit during a creation.
     static let finishing = Message(title: "Finishing your clean timeline", text: "Rejectotron 3000 quits when it is done.")
+    /// The window shows this after Python has stopped too often.
+    static let stoppedWorking = Message(title: "Rejectotron 3000 stopped working.", text: "Your decisions are saved.", button: .tryAgain)
 
     let title: String
     let text: String

@@ -9,8 +9,6 @@ import SwiftUI
     private var window: NSWindow!
     private var page: Page { screen.page }
     private let watcher = ResolveWatcher()
-    /// Nil until Resolve runs for the first time, because Python comes with Resolve.
-    private var server: PythonServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let first = FirstCopy.find() {
@@ -38,7 +36,9 @@ import SwiftUI
         screen.onWait = { [weak self] in self?.bringToFront() } // The window may be in the Dock or hidden.
         screen.onStay = { NSApp.requestUserAttention(.informationalRequest) }
         page.onOpen = { NSWorkspace.shared.open($0) }
-        watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
+        screen.onAsk = { [weak self] in self?.watcher.askNow() }
+        // Python starts here, because it comes with Resolve and may start only while Resolve runs.
+        watcher.ask = { [weak self] resolve in await self?.screen.ask { try PythonFiles(resolve: resolve) } }
         watcher.onCase = { [weak self] in self?.screen.show($0) }
         watcher.onList = { [weak self] in self?.page.compare(timeline: $0, listId: $1) }
         watcher.start()
@@ -68,7 +68,7 @@ import SwiftUI
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(deletePreviews(_:)) || (screen.message == nil && server != nil)
+        item.action != #selector(deletePreviews(_:)) || (screen.message == nil && page.isStarted)
     }
 
     private func bringToFront() {
@@ -94,37 +94,8 @@ import SwiftUI
         case .openResolve: watcher.openResolve()
         case .showResolve: watcher.showResolve()
         case .showOpenTimeline: if screen.showOpenTimeline() { watcher.lookForOpenTimeline() }
+        case .tryAgain: screen.tryAgain()
         }
-    }
-
-    private func askPython(resolve: URL) async -> ResolveAnswer? {
-        if server == nil { startPython(resolve: resolve) }
-        guard let answer = await server?.askAboutResolve(timelines: page.timelines), !page.isOutdated(answer) else { return nil }
-        return answer
-    }
-
-    private func startPython(resolve: URL) {
-        let server = PythonServer()
-        self.server = server
-        server.onReady = { [weak self] port, secret in
-            self?.page.open(port: port, secret: secret)
-            self?.watcher.checkNow()
-        }
-        server.onStop = { [weak self] in
-            self?.stop(Message(title: "Rejectotron 3000 stopped working.",
-                               text: "Your decisions are saved. Quit the app and open it again."))
-        }
-        do {
-            try server.start(resolve: resolve)
-        } catch {
-            stop(Message(title: "Rejectotron 3000 could not start", text: error.localizedDescription))
-        }
-    }
-
-    /// Python does not run, so the state of Resolve does not matter any more.
-    private func stop(_ message: Message) {
-        watcher.stop()
-        screen.stop(message)
     }
 
     /// For the test log: who asked the app to quit. macOS gives a reason at a logout, a restart and a shutdown.

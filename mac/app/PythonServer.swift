@@ -1,7 +1,34 @@
 import AppKit
 import Security
 
-/// Runs the Python code with Resolve's own Python. An instance starts it once.
+/// What a start of Python needs.
+struct PythonFiles {
+    /// The program that runs the code.
+    let python: URL
+    /// The folder with __main__.py.
+    let code: URL
+    let decisions: URL
+    let previews: URL
+    let previewProgram: URL
+}
+
+extension PythonFiles {
+    /// The code in the app and the Python that is inside this copy of Resolve. It makes the data folders if they are missing.
+    /// They have the name of the bundle identifier, so a test build never touches the decisions of the public app.
+    init(resolve: URL) throws {
+        let identifier = Bundle.main.bundleIdentifier!
+        python = resolve.appending(path: "Contents/Applications/ResolvePython")
+        code = Bundle.main.resourceURL!.appending(path: "app")
+        decisions = URL.applicationSupportDirectory.appending(path: identifier)
+        previews = URL.cachesDirectory.appending(path: identifier).appending(path: "previews")
+        previewProgram = Bundle.main.bundleURL.appending(path: "Contents/Helpers/make-preview")
+        for folder in [decisions, previews] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+    }
+}
+
+/// Runs the Python code. An instance starts it once.
 @MainActor final class PythonServer {
     enum StartError: Error {
         case noSecret
@@ -20,18 +47,18 @@ import Security
     private var address: (port: Int, secret: String)?
     private let session = URLSession(configuration: .ephemeral)
 
-    /// Starts the Python that is inside this copy of Resolve.
-    func start(resolve: URL) throws {
-        let folders = try Self.makeDataFolders()
+    var processId: pid_t { process.processIdentifier }
+
+    func start(_ files: PythonFiles) throws {
         let secret = try Self.makeSecret()
 
-        process.executableURL = resolve.appending(path: "Contents/Applications/ResolvePython")
+        process.executableURL = files.python
         process.arguments = [
             "-B", // Python must not write its cache files into the app, because that breaks the signature.
-            Bundle.main.resourceURL!.appending(path: "app").path,
-            "--data", folders.decisions.path,
-            "--previews", folders.previews.path,
-            "--preview-program", Bundle.main.bundleURL.appending(path: "Contents/Helpers/make-preview").path,
+            files.code.path,
+            "--data", files.decisions.path,
+            "--previews", files.previews.path,
+            "--preview-program", files.previewProgram.path,
         ]
         process.environment = ProcessInfo.processInfo.environment.filter { $0.key != "RESOLVE_SCRIPT_LIB" }
         process.standardInput = input
@@ -72,17 +99,6 @@ import Security
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try? decoder.decode(ResolveAnswer.self, from: data)
-    }
-
-    /// The folders have the name of the bundle identifier, so a test build never touches the decisions of the public app.
-    private static func makeDataFolders() throws -> (decisions: URL, previews: URL) {
-        let identifier = Bundle.main.bundleIdentifier!
-        let decisions = URL.applicationSupportDirectory.appending(path: identifier)
-        let previews = URL.cachesDirectory.appending(path: identifier).appending(path: "previews")
-        for folder in [decisions, previews] {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-        return (decisions, previews)
     }
 
     /// 32 random bytes as hexadecimal text.

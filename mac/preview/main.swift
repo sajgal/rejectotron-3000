@@ -158,6 +158,14 @@ guard arguments.count == 6, let first = Int64(arguments[2]), let count = Int64(a
       first >= 0, count > 0, first + count < Int32.max, rate > 0, rate < 10_000 else {
     stop(.cannotPlay, "Usage: make-preview <film> <first frame> <number of frames> <frames per second> <preview>")
 }
+
+// Python kills this program when it stops in order, but it cannot do that after a crash.
+let python = getppid()
+let pythonWatch = DispatchSource.makeProcessSource(identifier: python, eventMask: .exit, queue: .global())
+pythonWatch.setEventHandler { @Sendable in _exit(1) } // On another thread, because the main one may wait for the film.
+pythonWatch.resume()
+if python == 1 || getppid() != python { exit(Failure.cannotPlay.rawValue) } // It crashed before the watch began.
+
 let film = URL(fileURLWithPath: arguments[1])
 checkAccess(to: film)
 
