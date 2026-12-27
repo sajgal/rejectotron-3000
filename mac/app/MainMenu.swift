@@ -25,6 +25,8 @@ import AppKit
 
     add("Rejectotron 3000", [
         item("About Rejectotron 3000", #selector(AppDelegate.showAbout(_:))),
+        item("Check for Updates", #selector(AppDelegate.checkForUpdates(_:))),
+        item("Check for Updates Automatically", #selector(AppDelegate.switchAutomaticChecks(_:))),
         .separator(),
         services,
         .separator(),

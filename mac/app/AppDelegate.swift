@@ -11,6 +11,7 @@ import SwiftUI
     private var window: NSWindow!
     private var page: Page { screen.page }
     private let watcher = ResolveWatcher()
+    private let updates = Updates()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let first = FirstCopy.find() {
@@ -44,6 +45,7 @@ import SwiftUI
         watcher.onCase = { [weak self] in self?.screen.show($0) }
         watcher.onList = { [weak self] in self?.page.compare(timeline: $0, listId: $1) }
         watcher.start()
+        updates.start()
     }
 
     /// Closing the window quits the app. The window stays until the app may quit.
@@ -80,8 +82,23 @@ import SwiftUI
         page.deletePreviews()
     }
 
+    @objc func checkForUpdates(_ sender: Any?) {
+        updates.check()
+    }
+
+    @objc func switchAutomaticChecks(_ sender: Any?) {
+        updates.areAutomatic.toggle()
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(deletePreviews(_:)) || (screen.message == nil && page.isStarted)
+        switch item.action {
+        case #selector(deletePreviews(_:)): return screen.message == nil && page.isStarted
+        case #selector(checkForUpdates(_:)): return updates.canCheck
+        case #selector(switchAutomaticChecks(_:)):
+            item.state = updates.areAutomatic ? .on : .off
+            return updates.hasAddress
+        default: return true
+        }
     }
 
     private func bringToFront() {

@@ -6,13 +6,13 @@ It runs as a Mac app or from the terminal. Both need Resolve Studio with Prefere
 
 ## Mac app
 
-The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it.
+The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
 
 ```bash
 mac/build.sh
 ```
 
-This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`. Both folders also get the disk image `Rejectotron-3000.dmg`, with the app and a shortcut to Applications. The build uploads nothing.
+This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`. It needs the key from "Updates" below. Both folders also get the disk image `Rejectotron-3000.dmg`, with the app and a shortcut to Applications. The build uploads nothing.
 
 The icon is `mac/icon.svg`. The 16 pixel size has its own drawing, `mac/icon-16.svg`, because the X is not readable when the large one is made that small.
 
@@ -25,6 +25,64 @@ If the app's Python process stops by itself, the app starts it again and returns
 One copy of the app runs at a time. A second one brings the window of the first to the front and quits. A test build and the public app count as two apps, so both can run at once.
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
+
+### Updates
+
+The app looks for a new version once a day. You can turn that off with "Check for Updates Automatically" in the app menu, or look at once with "Check for Updates". Nothing installs until you click Install. Your decisions stay, because they are outside the app. macOS asks for access to your drives again after an update.
+
+If a clean timeline is being created when you click "Install and Relaunch", the app finishes it first, says "Finishing your clean timeline", and then installs the update. If the creation fails, the app shows the error and stays open. The update then installs when you quit, and the app opens again.
+
+The app installs only updates that are signed with one private key. Its public key is in `mac/update-public-key.txt`. A release build stops if that file has no key.
+
+**Make the key.** Do this once. If the private key is lost, nobody can get another update from inside the app. Everyone has to download the next version by hand.
+
+1. Unpack Sparkle's tools and make the key. The private key goes into your Keychain, never into a file here:
+
+   ```bash
+   mac/get-sparkle.sh build/sparkle/tools
+   ```
+
+   ```bash
+   build/sparkle/tools/bin/generate_keys --account rejectotron-3000
+   ```
+
+2. Write the public key into the repository, and commit that file:
+
+   ```bash
+   build/sparkle/tools/bin/generate_keys --account rejectotron-3000 -p > mac/update-public-key.txt
+   ```
+
+3. Copy the private key to a place outside this Mac, such as a USB drive. Replace `DRIVE` with its name. Anyone who has this file can sign updates, so do not put it in the repository, an issue or a chat:
+
+   ```bash
+   build/sparkle/tools/bin/generate_keys --account rejectotron-3000 -x /Volumes/DRIVE/rejectotron-update-key
+   ```
+
+**Build a release.** Set the version in `mac/Info.plist`, both `CFBundleShortVersionString` and `CFBundleVersion`. `mac/build.sh --release` then makes `Rejectotron-3000.dmg` and the signed `appcast.xml` next to it. macOS asks whether `sign_update` may use the key. Both files belong in the same GitHub release, unchanged. Until the first release is public, "Check for Updates" in a release build shows an error, and the daily check shows nothing.
+
+**Try an update.** A test build never looks for updates, unless you give it an address on this Mac. Make a key for trials in a temporary folder, build and install the old version, then build the new one and serve it:
+
+```bash
+mkdir /tmp/trial && swift mac/update-key.swift make-test /tmp/trial
+```
+
+```bash
+mac/build.sh --updates-from http://localhost:8000 --key /tmp/trial/TEST-update-key
+```
+
+```bash
+ditto "build/test/Rejectotron 3000.app" "/tmp/trial/Rejectotron 3000.app"
+```
+
+```bash
+mac/build.sh --updates-from http://localhost:8000 --key /tmp/trial/TEST-update-key --version 0.9.1
+```
+
+```bash
+python3 -m http.server 8000 --bind localhost --directory build/test
+```
+
+Open the app in `/tmp/trial` and choose "Check for Updates".
 
 ## Terminal
 
@@ -111,7 +169,9 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
 
-`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
+`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
+
+`python3 test_update.py` builds two test versions and lets Sparkle update the first one from an address on this Mac. It checks that the update installs with a valid signature, and that three updates with a wrong signature are refused. You see no window. It does not start the app and does not need Resolve.
 
 ### After a Resolve update
 

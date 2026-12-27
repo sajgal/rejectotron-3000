@@ -31,6 +31,21 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- Sparkle checks once a day without a question first, and installs nothing before a click on Install. It gives no choice
+	     to change that. build.sh adds SUFeedURL and SUPublicEDKey. -->
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<!-- appcast.xml has to be signed too, and nothing is unpacked before its signature is checked. -->
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Rejectotron 3000 plays your clips from this drive. macOS asks again after every update.</string>
 	<key>NSNetworkVolumesUsageDescription</key>

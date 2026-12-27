@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Builds the public app and its disk image from a copy of the code, and looks at the result.
+"""Builds the public app, its disk image and its appcast from a copy of the code, and looks at the result.
 
 Run: python3 test_build.py
 
 It needs no Resolve. It needs rsvg-convert, like the build itself, and a macOS with "diskutil image attach". It never starts the app.
+The first run downloads Sparkle. The updates are signed with a key made for the test, never with the real one.
 """
 import os
 import plistlib
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -18,11 +20,41 @@ NOTICE = ("Rejectotron 3000 works with DaVinci Resolve Studio. It is an independ
           "Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design.")
 
 
+SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+PUBLIC_KEY_FILE = Path("mac") / "update-public-key.txt"
+OFFLINE = {**os.environ, "https_proxy": "http://127.0.0.1:9"}  # Nothing listens there, so every download fails.
+
+
+def get_sparkle(folder):
+    """Unpack Sparkle. Only the first call on a Mac downloads it."""
+    subprocess.run([ROOT / "mac" / "get-sparkle.sh", folder], check=True)
+    return folder
+
+
 def copy_code(folder):
-    """The build writes next to its script, so a copy keeps the builds in the real folder as they are."""
+    """The build writes next to its script, so a copy keeps the builds in the real folder as they are. It gets the archive of
+    Sparkle too, but no key."""
     shutil.copytree(ROOT / "mac", folder / "mac")
     for name in ("select_tool.py", "resolve_ops.py", "index.html"):
         shutil.copy(ROOT / name, folder)
+    (folder / PUBLIC_KEY_FILE).unlink(missing_ok=True)
+    kept = ROOT / "build" / "sparkle"
+    if not list(kept.glob("*.tar.xz")):
+        with tempfile.TemporaryDirectory() as unpacked:
+            get_sparkle(unpacked)
+    shutil.copytree(kept, folder / "build" / "sparkle", ignore=shutil.ignore_patterns("download.*"))
+
+
+def make_key(folder):
+    """A private key for this test. The public one is next to it, with .pub at the end."""
+    folder.mkdir()
+    subprocess.run(["swift", ROOT / "mac" / "update-key.swift", "make-test", folder], check=True)
+    return folder / "TEST-update-key"
+
+
+def use_key(folder, key):
+    """What Matej does once: put the public key where a release build reads it."""
+    shutil.copy(str(key) + ".pub", folder / PUBLIC_KEY_FILE)
 
 
 def build(folder, *options, **settings):
@@ -39,7 +71,9 @@ class DiskImageTest(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         folder = Path(folder.name)
         copy_code(folder)
-        done = build(folder, "--release")
+        cls.key = make_key(folder / "key")
+        use_key(folder, cls.key)
+        done = build(folder, "--release", "--key", cls.key)
         if done.returncode:
             raise AssertionError(done.stdout)
         volume = folder / "volume"
@@ -52,6 +86,8 @@ class DiskImageTest(unittest.TestCase):
             subprocess.run(["ditto", volume / "Rejectotron 3000.app", cls.app], check=True)
         finally:
             subprocess.run(["diskutil", "quiet", "eject", volume], check=True)
+        cls.image, cls.appcast = image, image.with_name("appcast.xml")
+        cls.sparkle = get_sparkle(folder / "sparkle")
         cls.info = plistlib.loads((cls.app / "Contents" / "Info.plist").read_bytes())
 
     def test_the_image_holds_the_app_and_a_shortcut_to_applications(self):
@@ -64,6 +100,38 @@ class DiskImageTest(unittest.TestCase):
     def test_the_signature_of_the_copied_app_is_valid(self):
         subprocess.run(["codesign", "--verify", "--strict", "--deep", self.app], check=True)
 
+    def test_the_app_has_only_the_entitlement_for_sparkle(self):
+        done = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", self.app], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+        self.assertEqual({"com.apple.security.cs.disable-library-validation": True}, plistlib.loads(done.stdout))
+
+    def test_sparkle_is_unchanged_and_has_its_licence_texts(self):
+        def content(folder):
+            return {path.relative_to(folder): os.readlink(path) if path.is_symlink() else path.read_bytes()
+                    for path in folder.rglob("*") if path.is_symlink() or path.is_file()}
+
+        original = content(self.sparkle / "Sparkle.framework")
+        self.assertIn(Path("Versions/B/_CodeSignature/CodeResources"), original)
+        self.assertEqual(original, content(self.app / "Contents" / "Frameworks" / "Sparkle.framework"))
+        self.assertEqual((self.sparkle / "LICENSE").read_bytes(), (self.app / "Contents" / "Resources" / "Licences" / "Sparkle.txt").read_bytes())
+
+    def test_the_app_checks_at_the_public_address_and_installs_nothing_by_itself(self):
+        self.assertEqual("https://github.com/sajgal/rejectotron-3000/releases/latest/download/appcast.xml", self.info["SUFeedURL"])
+        self.assertEqual(Path(str(self.key) + ".pub").read_text().strip(), self.info["SUPublicEDKey"])
+        self.assertIs(self.info["SUEnableAutomaticChecks"], True)
+        self.assertIs(self.info["SUAutomaticallyUpdate"], False)
+        self.assertIs(self.info["SUAllowsAutomaticUpdates"], False)  # Otherwise Sparkle's window offers to change it.
+
+    def test_the_appcast_names_this_version_and_is_signed(self):
+        channel = xml.etree.ElementTree.parse(self.appcast).getroot().find("channel")
+        enclosure = channel.find("item/enclosure")
+        self.assertEqual("io.github.sajgal.rejectotron3000", channel.findtext(SPARKLE + "bundleIdentifier"))
+        self.assertEqual(self.info["CFBundleVersion"], channel.findtext("item/" + SPARKLE + "version"))
+        self.assertEqual("https://github.com/sajgal/rejectotron-3000/releases/latest/download/Rejectotron-3000.dmg", enclosure.get("url"))
+        self.assertEqual(str(self.image.stat().st_size), enclosure.get("length"))
+        verify = [self.sparkle / "bin" / "sign_update", "--verify", "--ed-key-file", self.key]
+        subprocess.run([*verify, self.image, enclosure.get(SPARKLE + "edSignature")], check=True)
+        subprocess.run([*verify, self.appcast], check=True)
+
     def test_the_icon_has_every_size(self):
         icons = self.app.parent / "icon.iconset"
         subprocess.run(["iconutil", "-c", "iconset", self.app / "Contents" / "Resources" / self.info["CFBundleIconFile"], "-o", icons], check=True)
@@ -75,17 +143,83 @@ class DiskImageTest(unittest.TestCase):
         self.assertIn(NOTICE.encode(), program)
 
 
-class MissingToolTest(unittest.TestCase):
-    def test_without_rsvg_convert_the_build_says_what_to_install_and_keeps_the_last_one(self):
+class StoppedBuildTest(unittest.TestCase):
+    """A build that cannot end well says why, and keeps the last one."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        copy_code(self.folder)
+        self.last = [self.folder / "build" / kind / "Rejectotron 3000.app" for kind in ("test", "release")]
+        for app in self.last:
+            app.mkdir(parents=True)
+
+    def assert_stops(self, text, *options, code=1, **settings):
+        done = build(self.folder, *options, **settings)
+        self.assertEqual(code, done.returncode, done.stdout)
+        self.assertIn(text, done.stdout)
+        for app in self.last:
+            self.assertTrue(app.exists())
+        return done.stdout
+
+    def test_without_rsvg_convert_it_says_what_to_install(self):
+        self.assert_stops("brew install librsvg", env={**os.environ, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+
+    def test_a_release_needs_a_public_key(self):
+        self.assert_stops("There is no public key in mac/update-public-key.txt.", "--release")
+        (self.folder / PUBLIC_KEY_FILE).write_text("not a key\n")
+        self.assert_stops("There is no public key in mac/update-public-key.txt.", "--release")
+
+    def test_sparkle_cannot_be_downloaded_without_the_internet(self):
+        shutil.rmtree(self.folder / "build" / "sparkle")
+        self.assert_stops("The build needs the internet once", env=OFFLINE)
+        self.assertEqual([], list((self.folder / "build" / "sparkle").iterdir()))
+
+    def test_another_archive_of_sparkle_is_not_unpacked(self):
+        archive, = (self.folder / "build" / "sparkle").iterdir()
+        archive.write_bytes(archive.read_bytes() + b"x")
+        self.assert_stops("wrong checksum", env=OFFLINE)
+        self.assertFalse(archive.exists())
+
+    def test_a_release_never_uses_a_local_address_and_a_test_build_never_another_one(self):
+        self.assert_stops("--updates-from is only for test builds", "--release", "--updates-from", "http://localhost:8000", code=2)
+        for address in ("https://github.com/sajgal/rejectotron-3000/releases/latest/download", "http://localhost.example.com:80", "http://localhost:80@example.com"):
+            self.assert_stops("only on this Mac", "--updates-from", address, code=2)
+
+
+class SigningTest(unittest.TestCase):
+    def test_a_private_key_that_does_not_fit_makes_no_appcast_and_stays_out_of_the_output(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             copy_code(folder)
-            last = folder / "build" / "release" / "Rejectotron 3000.app"
-            last.mkdir(parents=True)
-            done = build(folder, "--release", env={**os.environ, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
-            self.assertEqual(1, done.returncode, done.stdout)
-            self.assertIn("brew install librsvg", done.stdout)
-            self.assertTrue(last.exists())
+            use_key(folder, make_key(folder / "key"))
+            appcast = folder / "build" / "release" / "appcast.xml"
+            other = make_key(folder / "other")
+            damaged = folder / "damaged"
+            damaged.write_text(other.read_text()[:-4] + "!")
+            for key, text in ((other, "does not belong to the public key"), (damaged, "could not use the private key")):
+                with self.subTest(key.name):
+                    appcast.parent.mkdir(parents=True, exist_ok=True)
+                    appcast.write_text("of the last build")
+                    done = build(folder, "--release", "--key", key)
+                    self.assertEqual(1, done.returncode, done.stdout)
+                    self.assertIn(text, done.stdout)
+                    self.assertNotIn(key.read_text()[:20], done.stdout)
+                    self.assertFalse(appcast.exists())
+
+
+class TestBuildTest(unittest.TestCase):
+    def test_a_test_build_has_no_update_address(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            copy_code(folder)
+            done = build(folder)
+            self.assertEqual(0, done.returncode, done.stdout)
+            info = plistlib.loads((folder / "build" / "test" / "Rejectotron 3000.app" / "Contents" / "Info.plist").read_bytes())
+            self.assertEqual("local.rejectotron.dev", info["CFBundleIdentifier"])
+            self.assertNotIn("SUFeedURL", info)
+            self.assertFalse((folder / "build" / "test" / "appcast.xml").exists())
 
 
 if __name__ == "__main__":
