@@ -22,6 +22,7 @@ plutil -replace CFBundleIdentifier -string "$identifier" "$contents/Info.plist"
 cp mac/__main__.py select_tool.py resolve_ops.py index.html "$contents/Resources/app/"
 swiftc -O -swift-version 6 -target arm64-apple-macos15.0 mac/app/*.swift -o "$contents/MacOS/Rejectotron 3000"
 
+# The entitlement lets the app load Sparkle, which has another signature.
 codesign --force --sign - --options runtime --entitlements mac/entitlements.plist "$app"
 codesign --verify --strict "$app"
 echo "Built $app"

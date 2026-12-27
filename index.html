@@ -397,7 +397,7 @@ document.addEventListener('keydown', e => {
   // Number keys go by position, because some keyboard layouts type a letter or symbol there.
   const digit = /^(?:Digit|Numpad)([12])$/.exec(e.code);
   const key = digit ? digit[1] : e.key.toLowerCase();
-    const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
+  const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
   if (!action || (view !== 'review' && key !== 'g')) return;
   e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
   if (!e.repeat || key.startsWith('arrow')) $(action).click();

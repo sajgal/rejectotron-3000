@@ -26,7 +26,7 @@ python3 select_tool.py
 
 The page opens at http://localhost:8765 with the timeline you have open. You can pick another one at the top left. Press Control-C in the terminal to stop.
 
-The app and the terminal script can run at once. They do not share decisions. The app's server answers only the app's own window. The terminal script has no such secret, so any program on this Mac can use it while it runs.
+The app and the terminal script can run at once. They do not share decisions. The app makes a secret at each start, and its server refuses every request without it. The terminal script has no secret, so any program on this Mac can use its server while it runs.
 
 ## Older versions
 
@@ -45,7 +45,7 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 
 ## What "Create clean timeline" does
 
-Your timeline is never changed. Answers are saved as you give them, by the terminal script in `data/`, so you can stop and continue later.
+Your timeline is never changed. Decisions are saved as you give them, by the terminal script in `data/`, so you can stop and continue later.
 
 The button works once you have rejected at least one clip:
 

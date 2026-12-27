@@ -29,15 +29,15 @@ import WebKit
 
         server.onReady = { [weak self] port, secret in self?.openPage(port: port, secret: secret) }
         server.onStop = { [weak self] in
-            self?.say("Rejectotron 3000 stopped working.", "Your decisions are saved. Quit the app and open it again.")
+            self?.showMessage("Rejectotron 3000 stopped working.", "Your decisions are saved. Quit the app and open it again.")
         }
         do {
             try server.start()
         } catch PythonServer.StartError.resolveNotInstalled {
-            say("DaVinci Resolve Studio is not installed",
-                "Rejectotron 3000 needs version 21.2.2 or later of Resolve Studio. The free version does not work.")
+            showMessage("DaVinci Resolve Studio is not installed",
+                        "Rejectotron 3000 needs version 21.2.2 or later of Resolve Studio. The free version does not work.")
         } catch {
-            say("Rejectotron 3000 could not start", error.localizedDescription)
+            showMessage("Rejectotron 3000 could not start", error.localizedDescription)
         }
     }
 
@@ -58,7 +58,7 @@ import WebKit
     }
 
     /// Shows a message in place of the page.
-    private func say(_ title: String, _ text: String) {
+    private func showMessage(_ title: String, _ text: String) {
         func escaped(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         }

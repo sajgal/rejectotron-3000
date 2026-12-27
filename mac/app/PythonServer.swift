@@ -3,16 +3,9 @@ import Security
 
 /// Runs the Python code with Resolve's own Python. An instance starts it once.
 @MainActor final class PythonServer {
-    enum StartError: LocalizedError {
+    enum StartError: Error {
         case resolveNotInstalled
         case noSecret
-
-        var errorDescription: String? {
-            switch self {
-            case .resolveNotInstalled: "DaVinci Resolve Studio is not installed."
-            case .noSecret: "macOS could not make a secret for this start."
-            }
-        }
     }
 
     /// Called with the port and the secret once the server answers requests.

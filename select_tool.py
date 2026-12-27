@@ -161,7 +161,7 @@ def session(timeline_id):
         project = ops.get_project()
         timeline = ops.get_timeline(project, timeline_id) if timeline_id else project.GetCurrentTimeline()
         if not timeline:
-            raise ops.ResolveError("Open a timeline in Resolve, then open Rejectotron 3000 again.")
+            raise ops.ResolveError("Open a timeline in Resolve first.")
         timeline_id = timeline.GetUniqueId()
         found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
         clips.update({c["id"]: c for c in found})
@@ -235,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def forbid(self):
-        # A body that was not read would be taken for the next request, so the connection ends here.
+        # If the body was not read yet, it would be taken for the next request, so the connection ends here.
         self.reply({"error": "Forbidden"}, status=403, headers=[("Connection", "close")])
 
     def has_secret(self):

@@ -175,7 +175,9 @@ class AppTest(ServerTest):
         connection.request("POST", "/api/create", body, {"Host": "localhost:%d" % self.port, "Cookie": self.cookie, "X-Select-Tool": "1"})
         self.addCleanup(connection.close)
         started = self.folder / "started"
+        deadline = time.monotonic() + 10
         while not started.exists():
+            self.assertLess(time.monotonic(), deadline, "The creation did not start")
             time.sleep(0.02)
         process.stdin.close()
         self.assertEqual(process.wait(timeout=10), 0)
