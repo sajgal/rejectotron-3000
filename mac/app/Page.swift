@@ -47,6 +47,8 @@ import WebKit
         case creating
         case created
         case notCreated = "not created"
+        /// The user has closed the message or answered the question that says so.
+        case notCreatedSeen = "not created seen"
         case open
     }
 
@@ -74,7 +76,7 @@ import WebKit
     /// Whether the page has to read a timeline before it is shown.
     private var needsTimeline = true
     private var isCovered = false
-    /// The last creation, until the page has read a timeline since.
+    /// The last creation, until the page has read a timeline since. A failed one stays until the user has seen that in the page.
     private var creation: CreationState?
     /// Whether Python stopped during a creation, or before the page could show its failure. The next timeline that the page reads comes with a message about it.
     private var wasCreationCut = false
@@ -213,6 +215,11 @@ import WebKit
         onCreation?(state)
     }
 
+    private func forgetCreation() {
+        creation = nil
+        wasCreationCut = false
+    }
+
     private func call(_ script: String, _ arguments: [String: Any] = [:]) {
         web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page)
     }
@@ -255,10 +262,7 @@ import WebKit
         case .read:
             isReading = false
             needsTimeline = isCovered
-            if !isCovered {
-                creation = nil
-                wasCreationCut = false
-            }
+            if !isCovered, body["notCreated"] as? Bool != true { forgetCreation() }
         case .notRead:
             isReading = false
             needsTimeline = true
@@ -272,6 +276,8 @@ import WebKit
             creationChanged(to: .finished)
         case .notCreated:
             creationChanged(to: .notCreated)
+        case .notCreatedSeen:
+            if creation != .started { forgetCreation() } // The answer to the question may have started the next one.
         case .open:
             guard let page = body["page"] as? String, let address = Self.addresses[page] else { return }
             onOpen?(URL(string: address)!)

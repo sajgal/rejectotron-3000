@@ -93,7 +93,7 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   check              what the app does every 2 seconds. The answer is the title of the message in place of the page, or null
 #   running            the process ID of Python and the secrets in the cookies of the page, or null if Python is not ready
 #   try again          the user clicks "Try Again"
-#   later SECONDS      the clock that counts the restarts goes on by this much
+#   later SECONDS      the clock that counts the restarts goes on by this much. It stands still otherwise
 #   end network        end WebKit's process for requests
 #   reload             what Reload in the right-click menu does
 #   crash              end WebKit's process for the page
@@ -129,7 +129,7 @@ page.onOpen = { opened.append($0.absoluteString) }
 
 var files: PythonFiles?
 var later: TimeInterval = 0
-screen.python.now = { ProcessInfo.processInfo.systemUptime + later }
+screen.python.now = { later }
 
 @MainActor func use(_ found: ResolveAnswer) {
     let process = ResolveProcess(id: 1, age: 100)
@@ -402,7 +402,15 @@ class PageTest(test_server.ServerTest):
         self.tell("quit")
         self.wait_until_app_ends()
 
-    def test_message_says_that_the_timeline_was_not_created_until_the_clips_are_back(self):
+    NOT_CREATED = "The timeline was not created. "
+    CLOSED = "Open Resolve, then open your project and its timeline."
+
+    def close_resolve(self):
+        """The text of the message in place of the page."""
+        self.tell("closed")
+        return self.tell("text")
+
+    def test_message_says_that_the_timeline_was_not_created_until_the_user_has_seen_it_in_the_page(self):
         """A Resolve that quits still says for a moment that it is ready, but the page cannot read the timeline any more."""
         self.quit_during_creation()
         self.js("window.realFetch = fetch; window.fetch = (path, o) => path.startsWith('/api/session') ? Response.json({ error: 'gone' }, { status: 409 }) : realFetch(path, o)")
@@ -410,15 +418,17 @@ class PageTest(test_server.ServerTest):
         (self.folder / "slow").unlink()
         self.wait_until(self.dialog, "There is no error")
         self.tell("show one")
-        closed = "Open Resolve, then open your project and its timeline."
-        self.tell("closed")
-        self.assertEqual(self.tell("text"), "The timeline was not created. " + closed)
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
         self.js("window.fetch = realFetch")
         self.tell("show one")
         self.wait_for_clip("c")
         self.assertEqual(self.dialog()[0], "The timeline was not created")
-        self.tell("closed")
-        self.assertEqual(self.tell("text"), closed)
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
+        self.tell("show one")
+        self.wait_for_clip("c")
+        self.js("$('#cancel').click()")
+        self.assertIsNone(self.dialog())
+        self.assertEqual(self.close_resolve(), self.CLOSED)
 
     def tell_python(self, python):
         """The app runs Python with this program from now on."""
@@ -451,7 +461,8 @@ class PageTest(test_server.ServerTest):
         """Python stops by itself, and the app knows it."""
         process, _ = self.tell("running")
         os.kill(process, signal.SIGKILL)
-        self.wait_until(lambda: not self.tell("running"), "The app does not know that Python has stopped")
+        # The page may notice it a little earlier than the app.
+        self.wait_until(lambda: "python: %d stopped" % process in self.read_log(), "The app does not know that Python has stopped")
 
     def return_to_clip(self, clip):
         """After a restart, the page shows this clip again."""
@@ -721,15 +732,24 @@ class PageTest(test_server.ServerTest):
         self.return_to_clip("c")
         self.assertEqual(self.dialog(), self.CUT)
 
+    def test_app_says_that_there_is_no_timeline_until_the_user_has_closed_the_message(self):
+        self.reject_and_create()
+        self.crash_python()
+        self.return_to_clip("c")
+        self.wait_until(self.dialog, "The page says nothing")
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
+        self.return_to_clip("c")
+        self.crash_python()  # The user has still not closed it.
+        self.return_to_clip("c")
+        self.see_cut_creation()
+        self.assertEqual(self.close_resolve(), self.CLOSED)
+
     def test_message_after_a_creation_without_python_says_that_there_is_no_timeline(self):
         self.reject_and_create()
         self.crash_python()
-        self.tell("closed")
-        closed = "The timeline was not created. Open Resolve, then open your project and its timeline."
-        self.assertEqual(self.tell("text"), closed)
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
         self.wait_until(lambda: self.app_check() is None, "Python does not run")  # Resolve is open again.
-        self.tell("closed")
-        self.assertEqual(self.tell("text"), closed)
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
         self.tell("show one")
         self.wait_for_clip("c")
         self.see_cut_creation()
@@ -799,6 +819,20 @@ class PageTest(test_server.ServerTest):
         self.assertIn("The timeline changed in Resolve", self.dialog()[1])
         self.assertIsNone(self.tell("title"))
         self.assertFalse((self.folder / "finished").exists())
+        for _ in range(2):  # The user has not answered the question, so the next check must not forget it either.
+            self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
+            self.js("await new Promise(done => setTimeout(done, 100))")
+
+    def test_answer_to_that_question_does_not_hide_a_stop_during_the_next_creation(self):
+        self.start_creation("hold", "a", "b", "c")
+        (self.folder / "slow").touch()
+        (self.folder / "hold").unlink()
+        self.wait_until(self.dialog, "The page does not ask again")
+        self.js("$('#go').click()")
+        self.wait_until(lambda: "page: not created seen" in self.read_log(), "The app does not know that the user has answered")
+        self.assertTrue(self.tell("creating"))
+        self.start_by_app()  # The Python of the creation stops.
+        self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
 
     def test_quit_does_not_wait_for_a_question_or_a_read(self):
         self.show_clip("one", 1)

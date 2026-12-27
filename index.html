@@ -431,17 +431,24 @@ function updateGrid() {
   if (grid.contains(focused)) focused.focus({ preventScroll: true });
 }
 
-// Dialogs open one after another, in the order of the calls.
-let dialogs = [];
+// Dialogs open one after another, in the order of the calls. "dialogs" has those that wait, and "current" is the one on screen.
+// isNotCreated marks those that say that there is no clean timeline. The app says it in its own messages until the user has closed them.
+let dialogs = [], current;
 function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel', refuse) {
   const content = lines.map(text => Object.assign(document.createElement('p'), { textContent: text }));
-  dialogs.push({ title, content, confirm, yes, no, refuse });
+  const dialog = { title, content, confirm, yes, no, refuse };
+  dialogs.push(dialog);
   nextDialog();
+  return dialog;
 }
+const saysNotCreated = () => [current, ...dialogs].some(dialog => dialog?.isNotCreated);
 function nextDialog() {
   const d = $('#dialog');
-  if (d.open || !dialogs.length) return;
-  const { title, content, confirm, yes, no, refuse, isSteps } = dialogs.shift();
+  if (d.open) return;
+  if (current?.isNotCreated) tellApp('not created seen');
+  current = dialogs.shift();
+  if (!current) return;
+  const { title, content, confirm, yes, no, refuse, isSteps } = current;
   d.querySelector('h2').textContent = title;
   d.querySelector('div').replaceChildren(...content);
   d.dataset.steps = isSteps ? 'yes' : '';
@@ -458,7 +465,7 @@ function askCreate(changed) {
   const name = $('#timeline').selectedOptions[0].textContent, clips = n => n === 1 ? '1 clip' : n + ' clips';
   if (busy || !isShown) return;
   if (!no) {
-    if (changed) tell('The timeline changed in Resolve', ['It has no rejected clips now, so there is nothing to leave out.']);
+    if (changed) tell('The timeline changed in Resolve', ['It has no rejected clips now, so there is nothing to leave out.']).isNotCreated = true;
     return;
   }
   const lines = [`It keeps ${clips(yes + skipped)} (${yes} yes, ${skipped} skipped) and leaves out ${no} rejected. "${name}" does not change.`];
@@ -466,15 +473,14 @@ function askCreate(changed) {
   if (data.others) lines.push(`${data.others === 1 ? '1 other item' : data.others + ' other items'}, such as music, voice-over or titles, will also be left out.`);
   lines.push('Don\'t edit in Resolve until this finishes.');
   const shown = { timeline: data.timeline, clips: data.clips, others: data.others };
-  tell(`Create "${data.next}"?`, lines, () => runCreate(shown));
+  tell(`Create "${data.next}"?`, lines, () => runCreate(shown)).isNotCreated = changed;
 }
 
 // The app calls load with this after Python stopped during a creation, or right after one that failed. The page may load more than
 // once before the user closes this message, so it is not added again while it is open.
 function tellNotCreated(isLoaded) {
-  const title = 'The timeline was not created', d = $('#dialog');
-  if (!isLoaded || d.open && d.querySelector('h2').textContent === title) return;
-  tell(title, ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']);
+  if (!isLoaded || saysNotCreated()) return;
+  tell('The timeline was not created', ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']).isNotCreated = true;
 }
 
 // Sends exactly what the question was about, so Python can tell whether the timeline changed since.
@@ -493,7 +499,7 @@ async function runCreate(shown) {
       isCreated = true;
       report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
     }
-  } catch (error) { report = () => tell('The timeline was not created', [error.message]); }
+  } catch (error) { report = () => { tell('The timeline was not created', [error.message]).isNotCreated = true; }; }
   if (isCreated) tellApp('created', { project: data.project_id, timeline });
   else tellApp('not created');
   busy = false;
@@ -574,7 +580,7 @@ async function load(timeline, report, clip, project, savedView) {
   report?.(true);
   data.unfinished.forEach(askAboutUnfinished);
   warnIfOlder(!report && !clip);
-  tellApp('read');
+  tellApp('read', { notCreated: saysNotCreated() });
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
   setView(last >= 0 ? lastView : first < 0 ? 'grid' : 'review');
@@ -666,7 +672,7 @@ function cover() {
   loadToken++;
   readFailed = false;
   hideClips();
-  if ($('#dialog').open && !$('#go').hidden) { dialogs = []; $('#dialog').close(); }
+  if ($('#dialog').open && !$('#go').hidden) { dialogs = []; current = undefined; $('#dialog').close(); }
 }
 
 $('#strip').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'cell' })));
