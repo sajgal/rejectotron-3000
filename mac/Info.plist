@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>set by build.sh</string>
+	<key>CFBundleName</key>
+	<string>Rejectotron 3000</string>
+	<key>CFBundleDisplayName</key>
+	<string>Rejectotron 3000</string>
+	<key>CFBundleExecutable</key>
+	<string>Rejectotron 3000</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.9</string>
+	<key>CFBundleVersion</key>
+	<string>0.9</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Rejectotron 3000 plays your clips from this drive. macOS asks again after every update.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Rejectotron 3000 plays your clips from this drive. macOS asks again after every update.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Rejectotron 3000 plays your clips from this folder. macOS asks again after every update.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Rejectotron 3000 plays your clips from this folder. macOS asks again after every update.</string>
+</dict>
+</plist>

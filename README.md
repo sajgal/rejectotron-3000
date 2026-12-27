@@ -1,8 +1,22 @@
-# Select tool
+# Rejectotron 3000
 
 Go through the clips of a DaVinci Resolve timeline, answer yes or no to each, then create a new timeline without the rejected ones.
 
-## Start
+It runs as a Mac app or from the terminal. Both need Resolve Studio with Preferences > System > General > External scripting set to Local, and `ffmpeg`.
+
+## Mac app
+
+The app needs macOS 15 or later on a Mac with Apple silicon. Build it with the Command Line Tools:
+
+```bash
+mac/build.sh
+```
+
+This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`.
+
+Open your project and its timeline in Resolve, then open the app. Closing the window quits it. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`.
+
+## Terminal
 
 Open your project in Resolve, then run:
 
@@ -12,9 +26,11 @@ python3 select_tool.py
 
 The page opens at http://localhost:8765 with the timeline you have open. You can pick another one at the top left. Press Control-C in the terminal to stop.
 
-It needs Resolve Studio with Preferences > System > General > External scripting set to Local, and `ffmpeg`.
+The app and the terminal script can run at once. They do not share decisions. The app's server answers only the app's own window. The terminal script has no such secret, so any program on this Mac can use it while it runs.
 
-If the timeline has a newer version, the tool warns you when you open it and offers to open the newest one. A yellow bar stays at the top while you work on the older version. The tool goes by the names: "Cut v2" is newer than "Cut v1", and "Cut v1" is newer than "Cut".
+## Older versions
+
+If the timeline has a newer version, Rejectotron 3000 warns you when you open it and offers to open the newest one. A yellow bar stays at the top while you work on the older version. It goes by the names: "Cut v2" is newer than "Cut v1", and "Cut v1" is newer than "Cut".
 
 ## Keys
 
@@ -29,14 +45,14 @@ If the timeline has a newer version, the tool warns you when you open it and off
 
 ## What "Create clean timeline" does
 
-Your timeline is never changed. Answers are saved in `data/` as you give them, so you can stop and continue later.
+Your timeline is never changed. Answers are saved as you give them, by the terminal script in `data/`, so you can stop and continue later.
 
 The button works once you have rejected at least one clip:
 
 1. It duplicates the timeline as "<name> v1", or the next free version number. Running it on "<name> v1" makes "<name> v2".
 2. It deletes the rejected clips from the duplicate and closes all gaps. Yes clips and skipped clips stay, in their original order. Clips you have not reached count as skipped.
 3. It compares every clip that is left with the original. If anything differs, it deletes the new timeline and tells you.
-4. It opens the new timeline in Resolve and in the tool. Yes answers carry over, so only the skipped clips are undecided.
+4. It opens the new timeline in Resolve and in Rejectotron 3000. Yes answers carry over, so only the skipped clips are undecided.
 
 ## Limits
 
@@ -44,9 +60,13 @@ The button works once you have rejected at least one clip:
 - Music, voice-over, titles, transitions and timeline markers are left out of the new timeline, because they would no longer line up.
 - Gaps you left on purpose are closed too.
 - The moving preview is made from the original file and has no grade. The frame strip comes from Resolve and has the grade.
-- Previews are kept in `data/previews`, up to 5 GB. You can delete that folder at any time.
+- Previews take up to 5 GB. The terminal script keeps them in `data/previews`. You can delete that folder at any time.
 
-## Test after a Resolve update
+## Tests
+
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It does not need Resolve.
+
+### After a Resolve update
 
 With Resolve open, run:
 

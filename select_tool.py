@@ -5,6 +5,7 @@ Run: python3 select_tool.py
 """
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -26,6 +27,10 @@ FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 
 clips = {}  # clip id -> clip_info, filled when a timeline is loaded
 strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only
+
+# Held while something is written that must not stop halfway. The Mac app's start code takes it before it exits.
+# A function that needs ops.LOCK too takes this one first.
+MUST_FINISH = threading.Lock()
 
 
 # --- Decisions on disk ----------------------------------------------------
@@ -83,6 +88,12 @@ class Previews:
             if self.running and self.running[0] not in self.wanted:
                 self.running[1].terminate()
             self.wake.notify()
+
+    def stop(self):
+        """Stop the running preview for good. The lock stays taken, so no other one can start."""
+        self.wake.acquire()
+        if self.running:
+            self.running[1].kill()
 
     def _next(self):
         for clip_id in self.wanted:
@@ -150,7 +161,7 @@ def session(timeline_id):
         project = ops.get_project()
         timeline = ops.get_timeline(project, timeline_id) if timeline_id else project.GetCurrentTimeline()
         if not timeline:
-            raise ops.ResolveError("Open a timeline in Resolve, then reload the page.")
+            raise ops.ResolveError("Open a timeline in Resolve, then open Rejectotron 3000 again.")
         timeline_id = timeline.GetUniqueId()
         found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
         clips.update({c["id"]: c for c in found})
@@ -171,7 +182,7 @@ def session(timeline_id):
 def decide(body):
     if body["value"] not in ("yes", "no", None):
         raise ValueError("bad decision")
-    with ops.LOCK:
+    with MUST_FINISH:
         state = load_state(body["timeline"])
         if body["value"]:
             state["decisions"][body["clip"]] = body["value"]
@@ -182,7 +193,7 @@ def decide(body):
 
 
 def create(body):
-    with ops.LOCK:
+    with MUST_FINISH, ops.LOCK:
         project = ops.get_project()
         original = ops.get_timeline(project, body["timeline"])
         decisions = load_state(body["timeline"])["decisions"]
@@ -223,10 +234,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def forbid(self):
+        # A body that was not read would be taken for the next request, so the connection ends here.
+        self.reply({"error": "Forbidden"}, status=403, headers=[("Connection", "close")])
+
+    def has_secret(self):
+        """Whether the request carries the app's cookie. The terminal script has no secret and accepts every request."""
+        if self.server.secret is None:
+            return True
+        expected = ("secret=" + self.server.secret).encode()
+        cookies = (self.headers.get("Cookie") or "").split(";")
+        return any(hmac.compare_digest(cookie.strip().encode(), expected) for cookie in cookies)
+
     def handle_safely(self, action):
-        # Other websites open in the browser must not be able to drive Resolve.
-        if self.headers.get("Host") not in self.server.allowed_hosts:
-            return self.reply({"error": "Forbidden"}, status=403)
+        # Other websites open in the browser must not be able to drive Resolve, nor other programs in the app.
+        if self.headers.get("Host") not in self.server.allowed_hosts or not self.has_secret():
+            return self.forbid()
         try:
             action()
         except (BrokenPipeError, ConnectionResetError):
@@ -265,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
     def post(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.headers.get("X-Select-Tool") != "1":
-            return self.reply({"error": "Forbidden"}, status=403)
+            return self.forbid()
         action = {"/api/decision": decide, "/api/create": create}.get(self.path)
         if not action:
             return self.reply({"error": "Not found"}, status=404)
@@ -286,22 +309,29 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(data[first : last + 1], "video/mp4", 206, [("Accept-Ranges", "bytes"), ("Content-Range", content_range)])
 
 
+def make_server(port, secret=None):
+    """A server that is ready to serve. With a secret, it refuses every request that does not carry it."""
+    PREVIEWS.mkdir(parents=True, exist_ok=True)
+    for leftover in PREVIEWS.glob("*.part"):
+        leftover.unlink()
+
+    ThreadingHTTPServer.daemon_threads = True
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.allowed_hosts = {"127.0.0.1:%d" % server.server_port, "localhost:%d" % server.server_port}
+    server.secret = secret
+    server.previews = Previews()
+    return server
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
     args = parser.parse_args()
 
-    PREVIEWS.mkdir(parents=True, exist_ok=True)
-    for leftover in PREVIEWS.glob("*.part"):
-        leftover.unlink()
-
-    ThreadingHTTPServer.daemon_threads = True
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    server.allowed_hosts = {"127.0.0.1:%d" % args.port, "localhost:%d" % args.port}
-    server.previews = Previews()
+    server = make_server(args.port)
     address = "http://localhost:%d" % args.port
-    print("Select tool is running at %s. Press Control-C to stop." % address, flush=True)
+    print("Rejectotron 3000 is running at %s. Press Control-C to stop." % address, flush=True)
     if not args.no_open:
         webbrowser.open(address)
     try:

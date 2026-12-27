@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Select tool</title>
+<title>Rejectotron 3000</title>
 <style>
   :root {
     color-scheme: dark;
@@ -117,7 +117,7 @@ async function api(path, body) {
   const options = body ? { method: 'POST', headers: { 'X-Select-Tool': '1' }, body: JSON.stringify(body) } : {};
   let response;
   try { response = await fetch(path, options); }
-  catch { throw new Error('The select tool has stopped. Start it again in the terminal, then reload this page.'); }
+  catch { throw new Error('Rejectotron 3000 has stopped. Start it again.'); }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
@@ -349,7 +349,7 @@ async function load(timeline) {
   $('#message').textContent = 'Reading the timeline from Resolve…';
   try { data = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
   catch (error) { $('#message').textContent = error.message; return; }
-  document.title = 'Select tool: ' + data.project;
+  document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
   const first = data.clips.findIndex(c => !decision(c));
@@ -397,11 +397,10 @@ document.addEventListener('keydown', e => {
   // Number keys go by position, because some keyboard layouts type a letter or symbol there.
   const digit = /^(?:Digit|Numpad)([12])$/.exec(e.code);
   const key = digit ? digit[1] : e.key.toLowerCase();
-  if (key === 'g') return $('#toggle').click();
-  if (view !== 'review') return;
-  if (e.repeat && !key.startsWith('arrow')) return;
-  const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', ' ': '#stage' }[key];
-  if (action) { e.preventDefault(); $(action).click(); }
+    const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
+  if (!action || (view !== 'review' && key !== 'g')) return;
+  e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
+  if (!e.repeat || key.startsWith('arrow')) $(action).click();
 });
 load();
 </script>

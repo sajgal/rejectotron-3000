@@ -92,7 +92,7 @@ def get_project():
 def get_timeline(project, timeline_id):
     timeline = project.GetTimelineFromUniqueId(timeline_id) if timeline_id else None
     if not timeline:
-        raise ResolveError("That timeline is not in the open project. Reload the page.")
+        raise ResolveError("That timeline is not in the project that is open in Resolve. Open its project again.")
     return timeline
 
 
