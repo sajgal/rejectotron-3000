@@ -3,7 +3,7 @@
 Type: grilling
 Label: wayfinder:grilling
 Status: open
-Blocked by: 02
+Blocked by: 02, 12
 
 ## Question
 

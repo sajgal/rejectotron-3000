@@ -20,6 +20,8 @@ A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Sa
 
 <!-- one line per resolved ticket -->
 
+- [What can replace the Homebrew ffmpeg?](issues/02-ways-to-make-previews-without-homebrew-ffmpeg.md): AVFoundation or a minimal LGPL ffmpeg. The first can read Blackmagic RAW through Blackmagic's extensions, the second reads MXF. Both still need a test on real footage.
+
 ## Not yet specified
 
 - Testing on other people's Macs: footage formats, large projects, and who tries it before release.
