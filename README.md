@@ -74,6 +74,8 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It opens no window and does not need Resolve.
+
 ### After a Resolve update
 
 With Resolve open, run:
@@ -122,6 +124,12 @@ A test build can show the screens for a missing or old Resolve without a change 
 
 ```bash
 open --env FAKE_RESOLVE=/tmp/fake-resolve "build/test/Rejectotron 3000.app"
+```
+
+A test build writes a log to standard error: each new state of Resolve and each event from the page, with the time. It has IDs, and no clip, project or file names. The public app writes nothing. To write the log to a file:
+
+```bash
+open --stderr /tmp/rejectotron.log "build/test/Rejectotron 3000.app"
 ```
 
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.

@@ -11,6 +11,7 @@ import SwiftUI
     /// Nil until Resolve runs for the first time, because Python comes with Resolve.
     private var server: PythonServer?
     private var message: Message?
+    private var lastCase: ResolveCase?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false // Leaves the tab items out of the menus.
@@ -45,6 +46,8 @@ import SwiftUI
     }
 
     private func show(_ found: ResolveCase) {
+        if found != lastCase { testLog("case: \(found)") }
+        lastCase = found
         if case .ready(let project) = found {
             page.show(project: project)
             show(message: nil)

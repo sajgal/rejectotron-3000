@@ -59,20 +59,10 @@ import WebKit
         web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [web] in web.load(address) }
     }
 
-    /// WebKit's own reload leaves out the cookie, because it is SameSite=Strict, and Python then refuses the page.
-    private func loadAgain() {
+    /// WebKit would load the page again by itself, but without the SameSite=Strict cookie, and Python then refuses it.
+    func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
         isStarted = false
         if let address { web.load(address) }
-    }
-
-    func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
-        loadAgain()
-    }
-
-    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard action.navigationType == .reload else { return .allow }
-        loadAgain()
-        return .cancel
     }
 
     /// Shows the clips. After a message or a failure, it reads the timeline again and returns to the last place in this project.
@@ -105,6 +95,7 @@ import WebKit
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let name = body["event"] as? String,
               let event = Event(rawValue: name) else { return }
+        testLog("page: " + ([name] + ["project", "timeline", "clip"].compactMap { body[$0] as? String }).joined(separator: " "))
         switch event {
         case .started:
             // Also after WebKit has loaded the page again. Nothing that ran in the old one ends any more.
