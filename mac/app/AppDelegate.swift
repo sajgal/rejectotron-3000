@@ -4,6 +4,8 @@ import SwiftUI
 /// The window. It shows the page with the clips, or a message in place of it.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private static let downloadPage = URL(string: "https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion")!
+    /// The words are from section 13 of the spec, issue 27.
+    private static let independenceNotice = "Rejectotron 3000 works with DaVinci Resolve Studio. It is an independent app, not affiliated with or endorsed by Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design."
 
     let screen = Screen()
     private var window: NSWindow!
@@ -61,6 +63,17 @@ import SwiftUI
 
     func applicationDidBecomeActive(_ notification: Notification) {
         page.checkAgain()
+    }
+
+    /// The usual About window, with the icon, name and version from Info.plist.
+    @objc func showAbout(_ sender: Any?) {
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let notice = NSAttributedString(string: Self.independenceNotice, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: centered,
+        ])
+        // An empty build version leaves out the second number in "Version 0.9 (0.9)".
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: notice, .version: ""])
     }
 
     @objc func deletePreviews(_ sender: Any?) {

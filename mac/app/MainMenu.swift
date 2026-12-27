@@ -24,7 +24,7 @@ import AppKit
     NSApp.servicesMenu = services.submenu
 
     add("Rejectotron 3000", [
-        item("About Rejectotron 3000", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+        item("About Rejectotron 3000", #selector(AppDelegate.showAbout(_:))),
         .separator(),
         services,
         .separator(),

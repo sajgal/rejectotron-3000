@@ -6,13 +6,15 @@ It runs as a Mac app or from the terminal. Both need Resolve Studio with Prefere
 
 ## Mac app
 
-The app needs macOS 15 or later on a Mac with Apple silicon. Build it with the Command Line Tools:
+The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it.
 
 ```bash
 mac/build.sh
 ```
 
-This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`.
+This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`. Both folders also get the disk image `Rejectotron-3000.dmg`, with the app and a shortcut to Applications. The build uploads nothing.
+
+The icon is `mac/icon.svg`. The 16 pixel size has its own drawing, `mac/icon-16.svg`, because the X is not readable when the large one is made that small.
 
 Open the app and Resolve in any order. If the app cannot show clips, the window says why and what to do. It checks every 2 seconds and goes on by itself once a timeline is open. After Resolve quits and comes back, the app returns to the same timeline and clip. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
 
@@ -108,6 +110,8 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
 `python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
+
+`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes and the notice in the About window. It needs `rsvg-convert`. It does not start the app and does not need Resolve.
 
 ### After a Resolve update
 

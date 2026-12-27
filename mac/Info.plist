@@ -10,6 +10,8 @@
 	<string>Rejectotron 3000</string>
 	<key>CFBundleExecutable</key>
 	<string>Rejectotron 3000</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
