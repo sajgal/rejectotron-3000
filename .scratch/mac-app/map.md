@@ -26,6 +26,7 @@ A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Re
 - [Does the name Savinci carry a trademark risk?](issues/04-risk-of-the-name-savinci.md): yes, open risks from Blackmagic's DaVinci marks and from a pending Slovak application for the same word, SAVinci.
 - [What is the app's public name?](issues/11-name-source-and-licence.md): Rejectotron 3000. A search of the EU trademark register is still to do before release.
 - [Does the Swift window work around the current code?](issues/05-window-that-starts-and-stops-the-tool.md): yes. A small Swift app runs the unchanged code with Resolve's Python, and Python stops however the app ends.
+- [Do both preview makers work on real footage?](issues/12-make-a-real-preview-both-ways.md): yes on the project's Panasonic and DJI files. AVFoundation was about three times faster on Panasonic. Blackmagic RAW needs an extension that is off on this Mac.
 
 ## Not yet specified
 
