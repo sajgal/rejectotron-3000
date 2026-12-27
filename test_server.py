@@ -565,7 +565,7 @@ class TimelineEditTest(ServerTest):
 
     def check(self):
         """What the check that the app makes every 2 seconds says. The app remembers a timeline in each of two projects."""
-        return self.get("/api/resolve?places=project-1:timeline-1,project-2:timeline-2")
+        return self.get("/api/resolve?timelines=project-1:timeline-1,project-2:timeline-2")
 
     def decide(self, clip, value):
         body = {"timeline": "timeline-1", "clip": clip, "value": value}
@@ -686,7 +686,7 @@ class TimelineEditTest(ServerTest):
         self.assertTrue(reading.is_alive(), "Reading the clips was too fast for this test")
 
     def test_still_frames_do_not_wait_for_the_check_of_a_long_timeline(self):
-        self.check_that_still_frames_do_not_wait_for("/api/resolve?places=project-1:timeline-1")
+        self.check_that_still_frames_do_not_wait_for("/api/resolve?timelines=project-1:timeline-1")
 
     def test_still_frames_do_not_wait_for_the_update_of_a_long_timeline(self):
         self.check_that_still_frames_do_not_wait_for("/api/clips?timeline=timeline-1")

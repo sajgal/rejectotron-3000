@@ -371,16 +371,16 @@ def unfinished_to_ask_about(project):
         return []
 
 
-def resolve_state(places):
+def resolve_state(timelines):
     """The state of Resolve and of one timeline, for the check that the app makes every 2 seconds.
 
-    "Places" is project ID -> the ID of the timeline that the app shows or last showed in that project. The answer is about the
-    one of the open project. It says that this timeline was deleted, or which list of clips it has. It says neither if there is
-    no such timeline or if Resolve is changing it at this moment.
+    "Timelines" is project ID -> the ID of the timeline that the app remembers in that project. The answer is about the one of
+    the open project. It says that this timeline was deleted, or which list of clips it has. It says neither if the app remembers
+    none there or if Resolve is changing it at this moment.
     """
     with ops.LOCK:
         state = ops.connection_state()
-    timeline_id = places.get(state.get("project"))
+    timeline_id = timelines.get(state.get("project"))
     if not timeline_id:
         return state
     try:
@@ -408,9 +408,12 @@ def resolve_state(places):
     return {**state, "timeline": timeline_id, "list_id": list_id(found)}
 
 
-def session(timeline_id):
+def session(timeline_id, project_id=None):
+    """Everything that the page shows about this timeline, or about the open one. With a project ID, only from that project."""
     with ops.LOCK:
         project = ops.get_project()
+        if project_id and project.GetUniqueId() != project_id:
+            raise ops.NoSuchTimeline("Another project was opened in Resolve.")
         timeline = ops.get_timeline(project, timeline_id) if timeline_id else project.GetCurrentTimeline()
         if not timeline:
             raise ops.ResolveError("Open a timeline in Resolve first.")
@@ -577,10 +580,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/resolve":
-            places = filter(None, query.get("places", "").split(","))
-            self.reply(resolve_state(dict(place.split(":") for place in places)))
+            # Such as "<project ID>:<timeline ID>,<project ID>:<timeline ID>". PythonServer.swift writes it.
+            pairs = filter(None, query.get("timelines", "").split(","))
+            self.reply(resolve_state(dict(pair.split(":") for pair in pairs)))
         elif url.path == "/api/session":
-            self.reply(session(query.get("timeline")))
+            self.reply(session(query.get("timeline"), query.get("project")))
         elif url.path == "/api/clips":
             self.reply(edited_clips(query.get("timeline")))
         elif url.path == "/api/strip":

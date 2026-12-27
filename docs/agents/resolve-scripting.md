@@ -68,6 +68,7 @@ This was tested with a creation from 500 clips.
 - `DuplicateTimeline` gives `None` and `SetName` gives `False` if another timeline has that name. `SetName` keeps the ID.
 - `DuplicateTimeline` opens the new timeline.
 - `DeleteTimelines` can delete the open timeline. Resolve then opens another one, not always the one that was open before.
+- Edit > Undo brings a deleted timeline back with its ID, also after `DeleteTimelines`. If no other timeline was open, Resolve opened it again.
 - `DeleteClips` with only the video item leaves its linked audio on the timeline.
 - `ImportMedia` returned `None` for `[{"FilePath": path}]`. A list of paths works.
 - `ExportThumbnails` still succeeds if the original file is missing. Some or all of the pictures then say "Media Offline". They were right again at once when the file was back.

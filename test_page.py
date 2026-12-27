@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Try the page in the app's own web view, with Page.swift and a stand-in for Resolve. You see no window. Resolve is not needed.
+"""Try the page in the app's own web view, with Page.swift, ResolveCheck.swift and a stand-in for Resolve.
+
+You see no window. Resolve is not needed.
 
 Run: python3 test_page.py
 
@@ -294,8 +296,8 @@ class PageTest(test_server.ServerTest):
         return self.tell("answer " + self.ask_resolve())
 
     def ask_resolve(self):
-        places = ",".join(map(":".join, self.tell("timelines").items()))
-        status, answer = self.ask("/api/resolve?places=" + places, Cookie="secret=" + test_server.SECRET)
+        pairs = ",".join(map(":".join, self.tell("timelines").items()))
+        status, answer = self.ask("/api/resolve?timelines=" + pairs, Cookie="secret=" + test_server.SECRET)
         self.assertEqual(status, 200, answer)
         return answer.decode()
 
@@ -323,13 +325,16 @@ class PageTest(test_server.ServerTest):
         self.assertEqual(self.js("return $('#counts').textContent"), "1 yes, 1 no, 4 undecided")
         self.assertEqual(self.js("return [...$('#bar').children].map(e => e.className.trim())"), ["yes", "", "no", "now", "", ""])
 
+    def last_event(self):
+        """The last line of the app's log."""
+        return (self.folder / "log").read_text().splitlines()[-1]
+
     def test_log_has_the_numbers_of_the_answers(self):
         self.show_clip("one", 0)
         self.js("decide('yes')")
         self.js("decide('no')")
         self.wait_for_clip("c")
-        log = lambda: (self.folder / "log").read_text().splitlines()
-        self.wait_until(lambda: log()[-1].endswith("page: place one timeline-of-one c 1 yes 1 no"), "The log does not have them")
+        self.wait_until(lambda: self.last_event().endswith("page: place one timeline-of-one c 1 yes 1 no"), "The log does not have them")
 
     def test_clip_that_comes_back_with_an_undo_has_its_decision_again(self):
         self.show_clip("one", 1)
@@ -592,6 +597,30 @@ class PageTest(test_server.ServerTest):
         (self.folder / "hold").unlink()
         self.wait_for_timeline("second-of-one")
 
+    def open_second(self, project):
+        self.show_clip(project, 0)
+        self.js("void load('second-of-%s')" % project)
+        self.wait_for_timeline("second-of-" + project)
+
+    def test_project_that_closes_again_before_its_timeline_is_read(self):
+        """The page must not take the open timeline of the first project for the one of the second."""
+        self.open_second("one")
+        self.tell("show two")
+        self.wait_until(lambda: self.last_event().endswith("page: not read"), "The page does not drop the read")
+        self.assertIsNone(self.check())
+        self.wait_for_timeline("second-of-one")
+
+    def test_button_on_the_screen_of_a_deleted_timeline_after_another_project_was_opened(self):
+        self.open_second("two")
+        self.show_clip("one", 2)
+        (self.folder / "deleted").touch()
+        self.assertEqual(self.check(), self.DELETED)
+        self.set_project("two")
+        self.tell("click one")
+        self.wait_until(lambda: self.last_event().endswith("page: not read"), "The page does not drop the read")
+        self.assertIsNone(self.check())
+        self.wait_for_timeline("second-of-two")
+
     def test_decision_that_fails_after_a_change_of_the_project_leaves_the_new_timeline_alone(self):
         (self.data / "timeline-of-two.json").write_text('{"decisions": {"b": "yes"}}')
         self.show_clip("one", 1)
@@ -613,7 +642,7 @@ class PageTest(test_server.ServerTest):
         self.check()
         self.wait_until((self.folder / "reading").exists, "The other timeline is not being read")
         self.js("for (const key of ['1', '2', 'g', 'ArrowRight']) document.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'Digit' + key }));"
-                "$('#toggle').click()")
+                "$('#toggle').click(); $('#bar').children[2].click()")
         self.assertEqual(self.look()["message"], "Reading the timeline from Resolve…")
         self.assertEqual(self.js("return now"), 1)
         self.assertTrue(self.js("return $('#review').hidden && $('#grid').hidden"))

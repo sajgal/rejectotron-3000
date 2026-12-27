@@ -152,7 +152,8 @@ def all_timelines(project):
 def is_deleted(project_id, timeline_id):
     """Whether this project is open and really has no such timeline.
 
-    One None from GetTimelineFromUniqueId is not enough, because Resolve may answer that for a moment while it switches projects.
+    One None from GetTimelineFromUniqueId is not enough, because every call on the object of a project gives None once another
+    project is open.
     """
     project = get_project()
     if project.GetUniqueId() != project_id or project.GetTimelineCount() is None:

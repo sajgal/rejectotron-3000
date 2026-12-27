@@ -342,13 +342,13 @@ def notices_a_changed_timeline(bench):
 def follows_edits(bench):
     timeline = bench.example()
     timeline_id, first = timeline.GetUniqueId(), timeline.GetStartFrame()
-    places = {bench.project.GetUniqueId(): timeline_id}
+    timelines = {bench.project.GetUniqueId(): timeline_id}
     page = select_tool.session(timeline_id)
     names = {clip["id"]: "clip %d" % (n + 1) for n, clip in enumerate(page["clips"])}
     items = ops.judged_items(timeline)
 
     def check():
-        return select_tool.resolve_state(places)["list_id"]
+        return select_tool.resolve_state(timelines)["list_id"]
 
     def place(clip):
         return names.get(clip["id"], "new"), clip["start"], clip["source"]
@@ -388,18 +388,18 @@ def notices_a_deleted_timeline(bench):
     second = bench.timeline("second", [dict(at=0, start=0, frames=24)])
     timeline = bench.example()
     timeline_id = timeline.GetUniqueId()
-    places = {"another project": "another timeline", project_id: timeline_id}
-    shown = select_tool.resolve_state(places)
+    timelines = {"another project": "another timeline", project_id: timeline_id}
+    shown = select_tool.resolve_state(timelines)
     expect("The timeline of the open project", (shown["project"], shown["timeline"], "deleted" in shown), (project_id, timeline_id, False))
     timeline.SetName(PREFIX + " renamed")
-    expect("After it was renamed", select_tool.resolve_state(places), shown)
+    expect("After it was renamed", select_tool.resolve_state(timelines), shown)
     ops.open_timeline(bench.project, second)
-    expect("After another one was opened", select_tool.resolve_state(places), shown)
+    expect("After another one was opened", select_tool.resolve_state(timelines), shown)
     expect("With a timeline of another project only", select_tool.resolve_state({"another project": timeline_id}), {"state": "ready", "project": project_id})
     for what, gone, state in (("it was deleted", timeline, "ready"), ("the last one was deleted", second, "no timeline")):
         if not pool.DeleteTimelines([gone]):
             raise Stop("Resolve could not delete a test timeline.")
-        expect("After " + what, select_tool.resolve_state(places), {"state": state, "project": project_id, "timeline": timeline_id, "deleted": True})
+        expect("After " + what, select_tool.resolve_state(timelines), {"state": state, "project": project_id, "timeline": timeline_id, "deleted": True})
 
 
 @check("Makes new still frames for a trimmed clip and keeps the old ones for an undo")

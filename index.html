@@ -507,7 +507,8 @@ function warnIfOlder(ask) {
 // The report is called once the timeline is read or could not be read, and may open a dialog.
 // With a report, only the yellow bar warns about an older version. The same goes for a return to a clip.
 // The app passes the clip where the user was, or null. If that timeline is gone, the next check of the app says what to show.
-async function load(timeline, report, clip) {
+// It also passes the project that its check found open. If another one is open by now, this counts as gone too.
+async function load(timeline, report, clip, project) {
   const read = ++reads;
   loadToken++;
   dialogs = [];
@@ -517,7 +518,7 @@ async function load(timeline, report, clip) {
   hideClips();
   tellApp('reading');
   let answer, failure;
-  try { answer = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
+  try { answer = await api('/api/session?' + new URLSearchParams({ ...(timeline && { timeline }), ...(project && { project }) })); }
   catch (error) { failure = error; }
   if (read !== reads) return report?.(false); // Another read has started, or a message covers the page.
   if (failure) {
@@ -537,6 +538,7 @@ async function load(timeline, report, clip) {
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   drawBar();
   const first = data.clips.findIndex(c => !decision(c)), last = findPlace(clip);
+  // refresh() replaces this.
   const lastView = lastPlaces.get(data.timeline)?.view ?? view;
   now = Math.max(0, last < 0 ? first : last);
   refresh();
@@ -584,7 +586,7 @@ function lastClipId() {
 }
 
 function drawBar() {
-  $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
+  $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { if (isShown) { now = n; setView('review'); } }; return i; }));
 }
 
 // The app calls this every 2 seconds with what its check found in Resolve. If the timeline was edited, the page reads its clips

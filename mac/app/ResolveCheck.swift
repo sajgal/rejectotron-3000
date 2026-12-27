@@ -51,9 +51,9 @@ struct ResolveCheck {
         guard let process else { return .closed }
         guard let answer else { return nil }
         if answer.state == .ready { lastTimeline = now }
-        if answer.deleted == true, let project = answer.project { return .deleted(project: project) }
-        if answer.state == .ready, let project = answer.project {
-            return .ready(project: project)
+        if let project = answer.project {
+            if answer.deleted == true { return .deleted(project: project) }
+            if answer.state == .ready { return .ready(project: project) }
         }
         if let lastTimeline, now - lastTimeline < Self.longestGap { return nil }
         switch answer.state {
@@ -85,7 +85,7 @@ enum ResolveCase: Equatable {
     case starting
     case noConnection
     case noTimeline
-    /// The timeline that the app shows in the open project was deleted.
+    /// The timeline that the app remembers in the open project was deleted.
     case deleted(project: String)
     case ready(project: String)
 

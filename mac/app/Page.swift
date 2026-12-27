@@ -40,14 +40,14 @@ import WebKit
     private var places: [String: Place] = [:]
     private var address: URLRequest?
     private var isStarted = false
-    /// Whether the page is reading a timeline, because of show(project:) or because the user chose one.
+    /// Whether the page is reading a timeline, because of show(project:) or by itself, such as after a choice in its menu.
     private var isReading = false
     /// Whether the page has to read a timeline before it is shown.
     private var needsTimeline = true
     private var isCovered = false
     /// The project of the timeline that the page read last.
     private var shownProject: String?
-    /// The timeline that the user went through in each project, by the ID of the project. The check asks about them.
+    /// The timeline that the app remembers in each project, by the ID of the project. The check asks about them.
     var timelines: [String: String] { places.mapValues(\.timeline) }
 
     override init() {
@@ -95,7 +95,8 @@ import WebKit
         needsTimeline = true
         isReading = true
         let place = places[project]
-        call("load(timeline, undefined, clip)", ["timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull()])
+        call("load(timeline, undefined, clip, project)",
+             ["timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project])
     }
 
     /// Forgets the deleted timeline of this project and shows the one that is open in Resolve.
