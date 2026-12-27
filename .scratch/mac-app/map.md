@@ -11,7 +11,7 @@ A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Sa
 - Domain: DaVinci Resolve scripting, macOS app packaging. Use the terms in `GLOSSARY.md`.
 - Skills for every session: `grilling` and `domain-modeling`.
 - Settled while charting: the first version requires Resolve Studio 21.1 or later and a Mac with Apple silicon. It is free.
-- Starting point: a small Swift app around the existing `select_tool.py`, `resolve_ops.py` and `index.html`, run by the Python inside Resolve. Checked on 2026-12-27: the current code runs on that Python (3.14.4, Resolve 21.2.2) from a terminal and reads a timeline. Not checked: starting it from a Mac app.
+- Starting point: a small Swift app around the existing `select_tool.py`, `resolve_ops.py` and `index.html`, run by the Python inside Resolve. Checked on 2026-12-27: the current code runs on that Python (3.14.4, Resolve 21.2.2) from a terminal and reads a timeline, but only when its folder is added to `sys.path` first. `ResolvePython select_tool.py` alone fails. Not checked: starting it from a Mac app.
 - Everything the user sees is named Savinci. The page title, README and script messages still say "Select tool", and the build renames them.
 - This Mac has the Command Line Tools, no full Xcode, and no code signing identity.
 - Never change the user's Resolve timelines or `data/` while working on a ticket.
@@ -20,7 +20,9 @@ A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Sa
 
 <!-- one line per resolved ticket -->
 
+- [Can a signed Mac app run Resolve's Python?](issues/01-run-resolve-python-from-a-signed-app.md): yes on paper and in a partial test, outside the App Sandbox. The start command needs a small fix, and nothing may be written inside the app.
 - [What can replace the Homebrew ffmpeg?](issues/02-ways-to-make-previews-without-homebrew-ffmpeg.md): AVFoundation or a minimal LGPL ffmpeg. The first can read Blackmagic RAW through Blackmagic's extensions, the second reads MXF. Both still need a test on real footage.
+- [How can a free Mac app be distributed and updated?](issues/03-ways-to-distribute-and-update.md): a notarized disk image on GitHub Releases with Sparkle is the recommended route. It costs 99 USD a year.
 
 ## Not yet specified
 
