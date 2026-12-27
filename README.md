@@ -92,7 +92,7 @@ It switches projects only when that is safe. It stops without changing anything 
 
 If the open project is empty and was never saved, Resolve does not keep it. The script then opens a new empty one with the same name.
 
-`--only TEXT` runs the checks with that text in their title. `--clips 500` only measures a clean timeline from 500 clips.
+`--only TEXT` runs the checks with that text in their title. `--clips 500` without `--hold` only measures a clean timeline from 500 clips.
 
 ### Try the app by hand
 
@@ -103,5 +103,9 @@ python3 test_resolve.py --hold
 ```
 
 It opens the test project with two timelines of generated clips, "Rejectotron check example" and "Rejectotron check second". Control-C deletes every timeline in the test project, also the clean timelines you made there, and opens your previous project again. Keep the test project open until then.
+
+`--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
+
+The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 
 An agent that uses computer-use needs full-screen control to open the timeline menu in the app.

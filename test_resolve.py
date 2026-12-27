@@ -333,7 +333,7 @@ def notices_a_changed_timeline(bench):
 
 def times_a_long_timeline(bench, count):
     """This is not a normal check, because it is slow. The option --clips runs it."""
-    original = bench.timeline("long", [dict(at=n * 24, start=n % 90, frames=24) for n in range(count)])
+    original = bench.long_timeline(count)
     rejected = [i.GetUniqueId() for i in ops.judged_items(original)[::3]]
     for clip in rejected:
         select_tool.decide({"timeline": original.GetUniqueId(), "clip": clip, "value": "no"})
@@ -435,6 +435,9 @@ class Bench:
                 raise Stop("Resolve could not build the test timeline.")
             self.require("TimelineItem", added[0])
         return timeline
+
+    def long_timeline(self, count):
+        return self.timeline("long", [dict(at=n * 24, start=n % 90, frames=24) for n in range(count)])
 
     def example(self):
         """Seven clips with two gaps, clip 5 at double speed and clip 6 without sound, plus a video clip on track 2 and locked music on audio track 2.
@@ -600,6 +603,11 @@ def is_empty(project):
     return not project.GetTimelineCount() and not root.GetClipList() and not root.GetSubFolderList()
 
 
+def is_new_and_empty(manager, project):
+    """Whether it is empty and was never saved, as the project that Resolve opens when it starts."""
+    return is_empty(project) and not is_in_any_folder(manager, project.GetName())
+
+
 def reason_to_stay(manager, project):
     """Why the script must not switch away from this project, or None if it is safe."""
     if project.IsRenderingInProgress():
@@ -607,7 +615,7 @@ def reason_to_stay(manager, project):
     saved = manager.GetProjectAttributesInCurrentFolder().get(project.GetName())
     if not saved:
         # Resolve does not keep an empty project that was never saved, and nothing is lost with it.
-        if is_empty(project) and not is_in_any_folder(manager, project.GetName()):
+        if is_new_and_empty(manager, project):
             return None
         return "It was never saved, or it is in another folder of the Project Manager."
     if saved.get("liveCollaborationMode") != "single_user":
@@ -715,6 +723,47 @@ def open_test_project(manager):
     return project
 
 
+def connect():
+    """Resolve and its Project Manager. Fails with the usual message if Resolve cannot be reached."""
+    ops.get_project()
+    import DaVinciResolveScript as dvr
+
+    resolve = dvr.scriptapp("Resolve")
+    return resolve, resolve.GetProjectManager()
+
+
+def was_stopped(manager):
+    """Whether this object is from a Resolve that has quit. It stays useless when Resolve runs again."""
+    try:
+        manager.GetCurrentProject()
+    except TypeError:
+        return True
+    return False
+
+
+def clean_up(bench, before):
+    """Empty the test project and go back to the project that was open before, also after a restart of Resolve."""
+    restarted = was_stopped(bench.manager)
+    if restarted:
+        try:
+            resolve, manager = connect()
+        except ops.ResolveError:
+            raise Stop(
+                "Resolve is closed, so the test timelines are still in the project '%s'. "
+                "The next run of this script deletes them." % TEST_PROJECT
+            )
+        current = manager.GetCurrentProject()
+        if current.GetName() != TEST_PROJECT and not is_new_and_empty(manager, current):
+            before = Previous(resolve, manager, current)  # Opened by hand after the restart.
+        bench.resolve, bench.manager = before.resolve, before.manager = resolve, manager
+    try:
+        if restarted:
+            bench.project = open_test_project(manager)
+        bench.empty()
+    finally:
+        before.go_back()
+
+
 def run_checks(bench, selected):
     failed = 0
     for title, function in selected:
@@ -735,17 +784,22 @@ def run_checks(bench, selected):
     return failed
 
 
-def hold(bench):
-    """Leave timelines open to try the app by hand, until Control-C or kill."""
+def hold(bench, clips=None):
+    """Leave timelines open to try the app by hand, until Control-C or kill. With clips, one timeline of that length."""
     # A process in the background of a shell ignores Control-C, so set both signals.
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, signal.default_int_handler)
     try:
         bench.empty()
         bench.import_media()
-        bench.timeline("second", [dict(at=n * 24, start=n * 24, frames=24) for n in range(3)])
-        ops.open_timeline(bench.project, bench.example())
-        print("'%s example' is open and '%s second' is ready. Press Control-C to delete them and go back." % (PREFIX, PREFIX), flush=True)
+        if clips:
+            bench.long_timeline(clips)
+            ready = "'%s long' with %d clips is open." % (PREFIX, clips)
+        else:
+            bench.timeline("second", [dict(at=n * 24, start=n * 24, frames=24) for n in range(3)])
+            ops.open_timeline(bench.project, bench.example())
+            ready = "'%s example' is open and '%s second' is ready." % (PREFIX, PREFIX)
+        print(ready + " Press Control-C to delete the test timelines and go back.", flush=True)
         while True:
             signal.pause()
     except KeyboardInterrupt:
@@ -756,7 +810,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--hold", action="store_true", help="only open timelines to try the app by hand, until Control-C")
     parser.add_argument("--only", metavar="TEXT", help="run only the checks with this text in their title")
-    parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips")
+    parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips, or with --hold, open a timeline with N clips")
     args = parser.parse_args()
     selected = [c for c in checks if not args.only or args.only.lower() in c[0].lower()]
     if args.clips:
@@ -764,28 +818,24 @@ def main():
     if not selected:
         sys.exit("No check has '%s' in its title." % args.only)
 
-    before = None
     try:
-        ops.get_project()  # stops with the usual message if Resolve cannot be reached
-        import DaVinciResolveScript as dvr
-
-        resolve = dvr.scriptapp("Resolve")
-        manager = resolve.GetProjectManager()
+        resolve, manager = connect()
         print("DaVinci Resolve %s" % resolve.GetVersionString())
         before = Previous(resolve, manager, manager.GetCurrentProject())
         with tempfile.TemporaryDirectory() as folder:
             select_tool.DATA = Path(folder)  # decisions of the test timelines do not belong in data/
+            bench = None
             try:
                 bench = Bench(resolve, manager, open_test_project(manager), Path(folder))
-                try:
-                    failed = hold(bench) if args.hold else run_checks(bench, selected)
-                finally:
-                    # A second Control-C would leave the test project open.
-                    signal.signal(signal.SIGINT, signal.SIG_IGN)
-                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-                    bench.empty()
+                failed = hold(bench, args.clips) if args.hold else run_checks(bench, selected)
             finally:
-                before.go_back()
+                # A second Control-C would leave the test project open.
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                if bench:
+                    clean_up(bench, before)
+                else:
+                    before.go_back()
     except (Stop, AssertionError, ops.ResolveError) as error:
         sys.exit("STOPPED  %s" % error)
     if args.hold:

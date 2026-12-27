@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import resolve_ops
 import test_resolve
-from test_resolve import TEST_PROJECT, Previous, Stop, folder_path, open_test_project, reason_to_stay
+from test_resolve import TEST_PROJECT, Previous, Stop, clean_up, folder_path, open_test_project, reason_to_stay
 
 
 class Timeline:
@@ -124,6 +125,25 @@ class Manager:
     def CreateProject(self, name):
         self.project = Project(name)
         return self.project
+
+
+class StoppedManager:
+    """A Project Manager object from a Resolve that has quit since."""
+
+    def GetCurrentProject(self):
+        raise TypeError("'NoneType' object is not callable")
+
+
+class Bench:
+    """Stands for the Bench of the script and records which project it empties."""
+
+    def __init__(self, resolve, manager):
+        self.resolve, self.manager = resolve, manager
+        self.project = manager.GetCurrentProject()
+        self.emptied = []
+
+    def empty(self):
+        self.emptied.append(self.manager.GetCurrentProject().GetName())
 
 
 class Resolve:
@@ -257,6 +277,93 @@ class SwitchAndReturnTest(SwitchTest):
         manager = Manager(Project("Untitled Project"), {(): []})
         self.go(manager).go_back()
         self.assertEqual(manager.project.name, "Untitled Project")
+
+
+class RestartTest(SwitchTest):
+    """Resolve was restarted while the script waited, so the script has to connect again to clean up."""
+
+    def setUp(self):
+        super().setUp()
+        self.film = Project("Film", timelines=["Cut", "Cut v1"])
+        self.other = Project("Other", timelines=["Teaser"])
+        self.test_project = Project(TEST_PROJECT)
+        self.saved = {(): [self.test_project, self.other], ("Clients",): [self.film]}
+
+    def start(self):
+        """The script with the test project open, started while 'Film' was open."""
+        manager = Manager(self.film, self.saved, ("Clients",))
+        self.before = Previous(Resolve(), manager, self.film)
+        self.bench = Bench(self.before.resolve, manager)
+        open_test_project(manager)
+
+    def restart(self, project):
+        """Resolve runs again and has this project open."""
+        self.bench.manager = self.before.manager = StoppedManager()
+        self.manager = Manager(project, self.saved)
+        connect = mock.patch.object(test_resolve, "connect", lambda: (Resolve(), self.manager))
+        connect.start()
+        self.addCleanup(connect.stop)
+
+    def test_without_a_restart_it_does_not_connect_again(self):
+        self.start()
+        with mock.patch.object(test_resolve, "connect", side_effect=AssertionError):
+            clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [TEST_PROJECT])
+        self.assertIs(self.bench.manager.project, self.film)
+
+    def test_it_goes_back_from_the_new_project_that_resolve_opens(self):
+        self.start()
+        self.restart(Project("Untitled Project"))
+        clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [TEST_PROJECT])
+        self.assertIs(self.manager.project, self.film)
+        self.assertEqual(self.film.current.name, "Cut")
+        self.assertEqual(folder_path(self.manager), ["Clients"])
+
+    def test_it_goes_back_if_the_test_project_was_opened_by_hand(self):
+        self.start()
+        self.restart(self.test_project)
+        clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [TEST_PROJECT])
+        self.assertIs(self.manager.project, self.film)
+
+    def test_a_project_opened_after_the_restart_is_open_again_at_the_end(self):
+        self.start()
+        self.restart(self.other)
+        clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [TEST_PROJECT])
+        self.assertIs(self.manager.project, self.other)
+
+    def test_an_unsafe_project_stays_open_after_the_restart(self):
+        unsaved = Project("Untitled Project", timelines=["Cut"])
+        for project, live_save in ((unsaved, "true"), (self.other, "false")):
+            with self.subTest(project=project.name):
+                self.start()
+                self.restart(project)
+                self.set_live_save(live_save)
+                with self.assertRaisesRegex(Stop, "does not switch away"):
+                    clean_up(self.bench, self.before)
+                self.assertIs(self.manager.project, project)
+                self.assertEqual(self.manager.loaded, [])
+                self.assertEqual(self.bench.emptied, [])
+                self.set_live_save("true")
+
+    def test_it_goes_back_if_the_test_project_holds_other_things_after_the_restart(self):
+        self.start()
+        self.restart(Project("Untitled Project"))
+        self.test_project.root.clips.append(Timeline("Holiday.mov"))
+        with self.assertRaisesRegex(Stop, "Holiday.mov"):
+            clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [])
+        self.assertIs(self.manager.project, self.film)
+
+    def test_resolve_is_still_closed(self):
+        self.start()
+        self.bench.manager = self.before.manager = StoppedManager()
+        with mock.patch.object(test_resolve, "connect", side_effect=resolve_ops.ResolveError("closed")):
+            with self.assertRaisesRegex(Stop, "still in the project"):
+                clean_up(self.bench, self.before)
+        self.assertEqual(self.bench.emptied, [])
 
 
 if __name__ == "__main__":

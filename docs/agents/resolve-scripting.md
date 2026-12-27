@@ -26,12 +26,13 @@ These facts are missing from Blackmagic's documentation or differ from it. They 
 
 This was tested with a creation from 500 clips.
 
-- If Resolve quits or crashes during a call, the call ends with a `TypeError` that says `'NoneType' object is not callable`. It did not hang. Every later call on an old object fails the same way.
+- If Resolve quits or crashes during a call, the call ends with a `TypeError` that says `'NoneType' object is not callable`. It did not hang. Every later call on an old object fails the same way, also when Resolve runs again.
 - After that, `scriptapp("Resolve")` returns `None` at once until Resolve runs again.
 - A running script did not delay a quit through AppleScript, although `osascript` printed "User cancelled".
 - With Live Save on, a new timeline was still there after a quit and after a force quit, with the same ID.
 - A force quit lost the last changes. The rejected clips that were deleted about 0.1 seconds earlier were back. In another try, a `SetName` just before the force quit was kept.
-- After a restart, Resolve opened a new "Untitled Project" and not the last project.
+- After a force quit, wait 2 seconds before `open`. Without the wait, it once failed with error -600. Resolve accepted connections 7 to 8 seconds after `open`.
+- After a restart, Resolve opened a new "Untitled Project" and not the last project. `clean_up` in `test_resolve.py` connects again and opens the test project.
 
 ## Media and timelines
 
