@@ -371,7 +371,7 @@ async function decide(value) {
   if (next) data.decisions[clip.id] = next; else delete data.decisions[clip.id];
   refresh();
   const number = ++decisionCount;
-  // If Python stops before it answers, the app returns to this clip.
+  // If Python stops before it answers, the app returns to this clip, or to the first one without an answer.
   tellApp('deciding', { number, project: data.project_id, timeline: data.timeline, clip: clip.id });
   const saved = api('/api/decision', { timeline: data.timeline, clip: clip.id, value: next })
     .finally(() => tellApp('decided', { number }));
@@ -487,7 +487,8 @@ async function runCreate(shown) {
       report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
     }
   } catch (error) { report = () => tell('The timeline was not created', [error.message]); }
-  tellApp(isCreated ? 'created' : 'not created');
+  if (isCreated) tellApp('created', { project: data.project_id, timeline });
+  else tellApp('not created');
   busy = false;
   $('#create').textContent = 'Create clean timeline';
   await load(timeline, report, clip);

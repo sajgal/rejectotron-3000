@@ -1,6 +1,12 @@
 import AppKit
 import Security
 
+/// Where the server of a running Python is, and what every request to it must carry.
+struct ServerAddress {
+    let port: Int
+    let secret: String
+}
+
 /// What a start of Python needs.
 struct PythonFiles {
     /// The program that runs the code.
@@ -34,8 +40,8 @@ extension PythonFiles {
         case noSecret
     }
 
-    /// Called with the port and the secret once the server answers requests.
-    var onReady: ((Int, String) -> Void)?
+    /// Called once the server answers requests.
+    var onReady: ((ServerAddress) -> Void)?
     /// Called when Python has stopped, also if it never became ready.
     var onStop: (() -> Void)?
 
@@ -43,8 +49,8 @@ extension PythonFiles {
     /// Python stops when this pipe closes. macOS closes it however the app ends, also after a crash.
     private let input = Pipe()
     private let output = Pipe()
-    /// The port and the secret, once the server answers requests.
-    private var address: (port: Int, secret: String)?
+    /// Nil until the server answers requests.
+    private var address: ServerAddress?
     private let session = URLSession(configuration: .ephemeral)
 
     var processId: pid_t { process.processIdentifier }
@@ -75,8 +81,9 @@ extension PythonFiles {
             do {
                 for try await line in lines where line.hasPrefix("READY ") {
                     guard let port = Int(line.dropFirst("READY ".count)) else { continue }
-                    self?.address = (port, secret)
-                    self?.onReady?(port, secret)
+                    let address = ServerAddress(port: port, secret: secret)
+                    self?.address = address
+                    self?.onReady?(address)
                 }
             } catch {} // Python has stopped, and terminationHandler reports that.
         }

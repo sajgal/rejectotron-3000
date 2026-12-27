@@ -24,7 +24,6 @@ import AppKit
     private var check = ResolveCheck()
     private var isAsking = false
     private var asksAgain = false
-    private var timer: Timer?
     /// When each running copy was first seen, for one that macOS has no start time for.
     private var firstSeen: [pid_t: Date] = [:]
     private var activity: NSObjectProtocol?
@@ -34,7 +33,6 @@ import AppKit
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Checks whether Resolve is ready")
         let timer = Timer(timeInterval: 2, target: self, selector: #selector(checkNow), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common) // Also while a menu is open.
-        self.timer = timer
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appsChanged), name: name, object: nil)
         }

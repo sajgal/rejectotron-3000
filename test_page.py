@@ -165,7 +165,7 @@ func answer(_ value: Any) {
         switch part[0] {
         case "open":
             let address = part[1].split(separator: " ").map(String.init)
-            await untilStarted { page.open(port: Int(address[0])!, secret: address[1]) }
+            await untilStarted { page.open(ServerAddress(port: Int(address[0])!, secret: address[1])) }
             answer(true)
         case "show": screen.show(.ready(project: part[1])); answer(true)
         case "timelines": answer(page.timelines)
@@ -417,10 +417,14 @@ class PageTest(test_server.ServerTest):
         self.tell("closed")
         self.assertEqual(self.tell("text"), closed)
 
+    def tell_python(self, python):
+        """The app runs Python with this program from now on."""
+        self.tell("python " + json.dumps([str(path) for path in (python, self.code, self.data, self.previews, self.program)]))
+
     def start_by_app(self):
         """From here on, the app starts Python itself, as in the built app. Python stops for good with the app's side."""
         self.python.kill()
-        self.tell("python " + json.dumps([str(p) for p in (sys.executable, self.code, self.data, self.previews, self.program)]))
+        self.tell_python(sys.executable)
         self.wait_for_python()
 
     def app_check(self):
@@ -501,7 +505,7 @@ class PageTest(test_server.ServerTest):
         self.write_program(self.folder / "ends", '#!/bin/bash\necho start >> "%s"' % starts)
         for name, count in (("ends", 4), ("missing", None)):
             with self.subTest(name):
-                self.tell("python " + json.dumps([str(self.folder / name), *map(str, (self.code, self.data, self.previews, self.program))]))
+                self.tell_python(self.folder / name)
                 self.wait_until(lambda: self.app_check() == self.STOPPED, "The app does not give up")
                 if count:
                     self.assertEqual(starts.read_text().splitlines(), ["start"] * count)
@@ -557,9 +561,10 @@ class PageTest(test_server.ServerTest):
     def reject_and_create(self):
         """The user rejects clip b and starts a creation that waits after it has saved the ID of the unfinished timeline."""
         self.show_clip_by_app("one", 1)
-        self.reject_and_create_here()
+        self.reject_and_create_on_this_clip()
 
-    def reject_and_create_here(self):
+    def reject_and_create_on_this_clip(self):
+        """Clip b is on screen already."""
         (self.folder / "slow").touch()
         self.js("decide('no')")
         self.wait_until(lambda: "page: decided" in self.read_log(), "The decision was not saved")
@@ -602,6 +607,28 @@ class PageTest(test_server.ServerTest):
         self.tell("quit")
         self.wait_until_app_ends()
 
+    def end_creation_and_crash_during_the_next_read(self):
+        self.reject_and_create()
+        (self.folder / "reading").unlink(missing_ok=True)
+        (self.folder / "hold").touch()
+        (self.folder / "slow").unlink()
+        self.wait_until((self.folder / "reading").exists, "The page does not read a timeline after the creation")
+        self.crash_python()
+        (self.folder / "hold").unlink()
+
+    def test_app_opens_the_clean_timeline_if_python_stops_before_the_page_has_read_it(self):
+        self.end_creation_and_crash_during_the_next_read()
+        self.wait_for_python()
+        self.app_check()
+        self.wait_for_timeline("second-of-one")
+        self.assertIsNone(self.dialog())
+
+    def test_failure_of_a_creation_is_not_forgotten_if_python_stops_right_after_it(self):
+        (self.folder / "fail").touch()
+        self.end_creation_and_crash_during_the_next_read()
+        self.return_to_clip("c")
+        self.assertEqual(self.dialog(), self.CUT)
+
     def test_message_after_a_creation_without_python_says_that_there_is_no_timeline(self):
         self.reject_and_create()
         self.crash_python()
@@ -620,7 +647,7 @@ class PageTest(test_server.ServerTest):
         for _ in range(3):
             self.crash_python()
             self.return_to_clip("b")
-        self.reject_and_create_here()
+        self.reject_and_create_on_this_clip()
         self.crash_python()
         self.assertEqual((self.tell("title"), self.tell("text")), (self.STOPPED, "The timeline was not created. Your decisions are saved."))
         self.tell("try again")
@@ -634,7 +661,7 @@ class PageTest(test_server.ServerTest):
         self.assertEqual(self.tell("title"), "DaVinci Resolve is closed")
         self.return_to_clip("c")
 
-    def test_stop_during_a_change_of_the_project_and_with_an_open_question(self):
+    def test_app_returns_after_a_stop_during_a_change_of_the_project_or_with_an_open_question(self):
         self.show_clip_by_app("one", 1)
         self.js("decide('no'); askCreate()")
         (self.folder / "hold").touch()

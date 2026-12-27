@@ -31,8 +31,8 @@ import Foundation
             self?.update()
             self?.onStay?()
         }
-        python.onReady = { [weak self] port, secret in
-            self?.page.open(port: port, secret: secret)
+        python.onReady = { [weak self] in
+            self?.page.open($0)
             self?.onAsk?()
         }
         python.onStop = { [weak self] in self?.pythonStopped() }

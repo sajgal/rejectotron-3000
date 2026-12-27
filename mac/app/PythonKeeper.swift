@@ -5,8 +5,8 @@ import Foundation
     static let mostRestarts = 3
     static let restartSpan: TimeInterval = 5 * 60
 
-    /// Called with the port and the secret once the server of a new Python answers requests.
-    var onReady: ((Int, String) -> Void)?
+    /// Called once the server of a new Python answers requests.
+    var onReady: ((ServerAddress) -> Void)?
     /// Called after a stop, also after a start that failed. Python runs again after the next start(), unless hasGivenUp.
     var onStop: (() -> Void)?
     /// Seconds of a clock that never goes back.
@@ -28,7 +28,7 @@ import Foundation
         // A server that has stopped may still report something. That must not change what the new one shows.
         server.onReady = { [weak self, weak server] in
             guard let self, self.server === server else { return }
-            onReady?($0, $1)
+            onReady?($0)
         }
         server.onStop = { [weak self, weak server] in
             guard let self, self.server === server else { return }
@@ -38,7 +38,7 @@ import Foundation
             try server.start(files())
             testLog("python: started as \(server.processId)")
         } catch {
-            testLog("python: did not start, \(error)")
+            testLog("python: did not start, \((error as NSError).domain) \((error as NSError).code)")
             stopped()
         }
     }
@@ -58,11 +58,11 @@ import Foundation
     }
 
     private func stopped() {
-        server = nil
         hasStopped = true
         restarts.removeAll { now() - $0 >= Self.restartSpan }
         hasGivenUp = restarts.count >= Self.mostRestarts
-        testLog("python: stopped after \(restarts.count) restarts" + (hasGivenUp ? ", which is too often" : ""))
+        testLog("python: \(server?.processId ?? 0) stopped after \(restarts.count) restarts" + (hasGivenUp ? ", which is too often" : ""))
+        server = nil
         onStop?()
     }
 }

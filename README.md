@@ -18,7 +18,7 @@ Open the app and Resolve in any order. If the app cannot show clips, the window 
 
 Closing the window quits the app. If a clean timeline is being created, the window says "Finishing your clean timeline", and the app quits once it is done. If the creation fails, the app shows the error and stays open. If you force the app to quit during the creation, its Python process finishes the timeline and then ends. If Resolve hangs during the creation, force Resolve to quit. The creation then fails, and you can quit the app.
 
-If the app's Python process stops by itself, the app starts it again and returns to the same timeline and clip. If the last decision was not saved, it returns to that clip, without the decision. It does this up to 3 times in 5 minutes. After that, a message says that Rejectotron 3000 stopped working, and "Try Again" starts over. If Python stops while it creates a clean timeline, the app does not create it again. It says that the timeline was not created and asks whether to delete the unfinished one.
+If the app's Python process stops by itself, the app starts it again and returns to the same timeline and clip. If decisions were not saved, it returns to the first of those clips, without the decision. It does this up to 3 times in 5 minutes. After that, a message says that Rejectotron 3000 stopped working, and "Try Again" starts over. If Python stops while it creates a clean timeline, the app does not create it again. It says that the timeline was not created and asks whether to delete the unfinished one.
 
 One copy of the app runs at a time. A second one brings the window of the first to the front and quits. A test build and the public app count as two apps, so both can run at once.
 

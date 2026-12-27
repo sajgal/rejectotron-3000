@@ -162,7 +162,7 @@ struct Message: Equatable {
     var button: Button?
     var ending: String?
 
-    /// The same message, for a user whose clean timeline was not created. The page has the reason, but the message covers it.
+    /// The same message, for a user whose clean timeline was not created. The page cannot say it under a message.
     var afterFailedCreation: Message {
         Message(title: title, text: "The timeline was not created. " + text, steps: steps, note: note, button: button, ending: ending)
     }
