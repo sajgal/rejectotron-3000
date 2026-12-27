@@ -433,7 +433,7 @@ function updateGrid() {
 
 // Dialogs open one after another, in the order of the calls. "dialogs" has those that wait, and "current" is the one on screen.
 // isNotCreated marks those that say that there is no clean timeline. The app says it in its own messages until the user has closed them.
-let dialogs = [], current;
+let dialogs = [], current, seenRead; // The last is the number of the read during which the user has closed such a dialog.
 function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel', refuse) {
   const content = lines.map(text => Object.assign(document.createElement('p'), { textContent: text }));
   const dialog = { title, content, confirm, yes, no, refuse };
@@ -445,7 +445,7 @@ const saysNotCreated = () => [current, ...dialogs].some(dialog => dialog?.isNotC
 function nextDialog() {
   const d = $('#dialog');
   if (d.open) return;
-  if (current?.isNotCreated) tellApp('not created seen');
+  if (current?.isNotCreated) { seenRead = reads; tellApp('not created seen'); }
   current = dialogs.shift();
   if (!current) return;
   const { title, content, confirm, yes, no, refuse, isSteps } = current;
@@ -476,11 +476,11 @@ function askCreate(changed) {
   tell(`Create "${data.next}"?`, lines, () => runCreate(shown)).isNotCreated = changed;
 }
 
-// The app calls load with this after Python stopped during a creation, or right after one that failed. The page may load more than
-// once before the user closes this message, so it is not added again while it is open.
-function tellNotCreated(isLoaded) {
-  if (!isLoaded || saysNotCreated()) return;
-  tell('The timeline was not created', ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']).isNotCreated = true;
+// The app calls load with this until the user has seen that there is no clean timeline. The page may load more than once before
+// that, so the message is not added again while it is open, or if the user has closed it during this read.
+function tellNotCreated(isLoaded, hasRestarted = true) {
+  if (!isLoaded || saysNotCreated() || seenRead === reads) return;
+  tell('The timeline was not created', [(hasRestarted ? 'Rejectotron 3000 stopped and has started again. ' : '') + 'Your original timeline did not change.']).isNotCreated = true;
 }
 
 // Sends exactly what the question was about, so Python can tell whether the timeline changed since.
@@ -517,8 +517,9 @@ function askAboutUnfinished({ id, name }) {
     catch (error) { report = () => tell('The unfinished timeline was not deleted', [error.message]); }
     busy = false;
     if (!report && data.timeline === id) return load();
-    await load(data.timeline, report, lastClipId());
-    if (asksAboutNewer && isShown) warnIfOlder(true);
+    const clip = lastClipId();
+    await load(data.timeline, report, clip);
+    if (asksAboutNewer && isShown && (report || clip)) warnIfOlder(true); // Otherwise load has asked.
   };
   const keep = () => answer('keep').catch(error => tell('Your answer was not saved', [error.message]));
   tell(`Delete "${name}"?`, ['This clean timeline was never finished. It may still hold rejected clips.', 'Your original timeline did not change.'],

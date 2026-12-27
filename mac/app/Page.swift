@@ -80,6 +80,8 @@ import WebKit
     private var creation: CreationState?
     /// Whether Python stopped during a creation, or before the page could show its failure. The next timeline that the page reads comes with a message about it.
     private var wasCreationCut = false
+    /// Whether there is no clean timeline and the user has not seen that in the page.
+    private var isNotCreated: Bool { creation == .notCreated || wasCreationCut }
     /// The project of the timeline that the page read last.
     private var shownProject: String?
     /// The timeline that the app remembers in each project, by the ID of the project. The check asks about them.
@@ -155,7 +157,7 @@ import WebKit
     /// The message to show in place of the page. After a failed creation, it also says that there is no clean timeline, because
     /// the page cannot say it under a message.
     func explain(_ message: Message?) -> Message? {
-        creation == .notCreated || wasCreationCut ? message?.afterFailedCreation : message
+        isNotCreated ? message?.afterFailedCreation : message
     }
 
     /// Shows the clips. After a message, a failure or a change of the project, it reads the timeline and returns to the last
@@ -167,8 +169,8 @@ import WebKit
         needsTimeline = true
         isReading = true
         let place = places[project]
-        call("load(timeline, wasCreationCut ? tellNotCreated : undefined, clip, project, view)",
-             ["wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project,
+        call("load(timeline, isNotCreated ? isLoaded => tellNotCreated(isLoaded, wasCreationCut) : undefined, clip, project, view)",
+             ["isNotCreated": isNotCreated, "wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project,
               "view": place?.view ?? NSNull()])
     }
 
@@ -238,7 +240,7 @@ import WebKit
             needsTimeline = true
             returnToUnanswered()
             if let settings { call("useSettings(sound, speed)", ["sound": settings.sound, "speed": settings.speed]) }
-            creationChanged(to: .unknown)
+            if creation != .notCreated { creationChanged(to: .unknown) }
             onStarted?()
         case .noAnswer:
             // Python has probably stopped, and pythonStopped() follows. If it still runs, the page starts again and shows what is saved.

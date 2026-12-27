@@ -687,6 +687,22 @@ class PageTest(test_server.ServerTest):
         self.wait_until(self.dialog, "The page does not ask")
         self.assertEqual(self.dialog()[0], "There is a newer timeline")
         self.assertEqual(self.look()["clip"], "c")
+        self.js("$('#cancel').click()")
+        self.assertIsNone(self.dialog())
+
+    def test_question_about_a_newer_timeline_comes_once_for_a_timeline_without_clips(self):
+        self.edit()
+        (self.data / "unfinished timelines.json").write_text(json.dumps({"clean-of-one": {"project": "one", "original": "timeline-of-one"}}))
+        with (self.code / "select_tool.py").open("a") as code:
+            code.write("\nops.delete_unfinished = lambda *_: None\nops.newer_timeline = lambda project, timeline: ops.Timeline('second-of-one')\n")
+        self.start_by_app()
+        self.app_check()
+        self.wait_until(self.dialog, "The page does not ask")
+        self.assertEqual(self.dialog(), self.ASK)
+        self.js("$('#go').click()")
+        self.wait_until(lambda: (self.dialog() or [""])[0] == "There is a newer timeline", "The page does not ask")
+        self.js("$('#cancel').click(); await new Promise(done => setTimeout(done, 100))")
+        self.assertIsNone(self.dialog())
 
     def test_message_about_a_cut_creation_waits_for_another_message(self):
         self.show_clip_by_app("one", 1)
@@ -822,6 +838,31 @@ class PageTest(test_server.ServerTest):
         for _ in range(2):  # The user has not answered the question, so the next check must not forget it either.
             self.assertEqual(self.close_resolve(), self.NOT_CREATED + self.CLOSED)
             self.js("await new Promise(done => setTimeout(done, 100))")
+
+        self.tell("show one")
+        self.wait_until(self.dialog, "The page says nothing")
+        self.assertEqual(self.dialog(), self.FAILED)
+
+    FAILED = ["The timeline was not created", "Your original timeline did not change.", "Close"]
+
+    def test_failed_creation_is_not_forgotten_after_a_reload(self):
+        (self.folder / "fail").touch()
+        self.start_creation()
+        (self.folder / "slow").unlink()
+        self.wait_until(self.dialog, "There is no error")
+        self.tell("reload")
+        self.tell("show one")
+        self.wait_until(self.dialog, "The page says nothing")
+        self.assertEqual(self.dialog(), self.FAILED)
+
+    def test_message_that_the_user_closes_during_a_read_does_not_come_back(self):
+        self.show_clip("one", 1)
+        self.js("tellNotCreated(true)")
+        (self.folder / "hold").touch()
+        self.js("window.done = load(data.timeline, tellNotCreated, 'b', data.project_id); $('#cancel').click()")
+        (self.folder / "hold").unlink()
+        self.js("await done")
+        self.assertIsNone(self.dialog())
 
     def test_answer_to_that_question_does_not_hide_a_stop_during_the_next_creation(self):
         self.start_creation("hold", "a", "b", "c")
