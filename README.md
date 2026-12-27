@@ -2,11 +2,29 @@
 
 Go through the clips of a DaVinci Resolve timeline, answer yes or no to each, then create a new timeline without the rejected ones.
 
-It runs as a Mac app or from the terminal. Both need Resolve Studio with Preferences > System > General > External scripting set to Local. The terminal script also needs `ffmpeg`.
+It is a free Mac app, now in beta. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app or run it from the terminal without a build.
+
+The app and the terminal script need DaVinci Resolve Studio 21.2.2 or later, with Preferences > System > General > "External scripting using" set to Local. The free version of Resolve does not work.
+
+Rejectotron 3000 works with DaVinci Resolve Studio. It is an independent app, not affiliated with or endorsed by Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design.
+
+To report a problem, choose Help > Report a Problem in the app, or [use the form on GitHub](https://github.com/sajgal/rejectotron-3000/issues/new/choose). Reports are public, so leave out client and project names.
 
 ## Mac app
 
-The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools, a macOS with `diskutil image create from`, and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
+The app needs macOS 15 or later on a Mac with Apple silicon.
+
+Get the code:
+
+```bash
+git clone https://github.com/sajgal/rejectotron-3000.git
+```
+
+```bash
+cd rejectotron-3000
+```
+
+To build it you need the Command Line Tools, a macOS with `diskutil image create from`, and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
 
 ```bash
 mac/build.sh
@@ -25,6 +43,8 @@ If the app's Python process stops by itself, the app starts it again and returns
 One copy of the app runs at a time. A second one brings the window of the first to the front and quits. A test build and the public app count as two apps, so both can run at once.
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
+
+Help > Report a Problem opens the form on GitHub in your browser. The app fills in its own version, the versions of Resolve and macOS, and the model and chip of your Mac. It adds nothing else. GitHub gets these four when the page opens, and your report becomes public when you send it. Help > Rejectotron 3000 Website opens the website.
 
 ### New versions of Resolve
 
@@ -94,7 +114,9 @@ Open the app in `/tmp/trial` and choose "Check for Updates".
 
 ## Terminal
 
-Open your project in Resolve, then run:
+The script needs `python3`, which comes with the Command Line Tools, and `ffmpeg`, which makes the previews. `brew install ffmpeg` installs it. The script uses nothing from the app, so you do not have to build that.
+
+Open your project in Resolve, then run this in the folder with the code:
 
 ```bash
 python3 select_tool.py
@@ -210,9 +232,11 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
 
-`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It checks that no build leaves a disk image attached. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
+`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It checks that no build leaves a disk image attached. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, that the app has its licence texts, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
 
 `python3 test_update.py` builds two test versions and lets Sparkle update the first one from an address on this Mac. It checks that the update installs with a valid signature, and that three updates with a wrong signature are refused. You see no window. It does not start the app and does not need Resolve.
+
+`python3 test_help.py` checks the addresses that the Help menu opens and the four versions in them. It also checks that the form in `.github/ISSUE_TEMPLATE/` has a field for each version, `LICENSE`, and the beginning of this file. It opens no browser and does not need Resolve. GitHub reads the form only from `main`, so look at it there after a change.
 
 `python3 test_website.py` checks that the website loads nothing from another address, that its files exist, and that the download button has the version from `mac/Info.plist`. It also checks that the workflow starts only by hand and publishes only `website/`. It does not need Resolve or internet.
 
@@ -299,3 +323,7 @@ To see the screen for a missing function, copy the built app, add a name that do
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 
 An agent that uses computer-use needs full-screen control to open the timeline menu in the app. To see the video, run `open` on the app right before each capture, because it is black behind other windows. Click the buttons by coordinate.
+
+## Licence
+
+Rejectotron 3000 has the [MIT licence](LICENSE). The app also contains [Sparkle](https://sparkle-project.org), which has its own. The licence texts of both are in the app, in `Contents/Resources/Licences`.

@@ -90,6 +90,20 @@ import SwiftUI
         updates.areAutomatic.toggle()
     }
 
+    /// Opens the form in the browser. The user reads and sends it there.
+    @objc func reportProblem(_ sender: Any?) {
+        openHelp(HelpPages.problemForm(.ofThisMac(resolve: watcher.installedVersion())))
+    }
+
+    @objc func openWebsite(_ sender: Any?) {
+        openHelp(HelpPages.website)
+    }
+
+    private func openHelp(_ page: URL) {
+        testLog("help: opens \(page.absoluteString)")
+        NSWorkspace.shared.open(page)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(deletePreviews(_:)): return screen.message == nil && page.isStarted

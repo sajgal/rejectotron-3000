@@ -118,7 +118,7 @@ import AppKit
     }
 
     /// The version in the Info.plist, or nil if Resolve is not installed. It is read each time, because an update replaces the file.
-    private func installedVersion() -> String? {
+    func installedVersion() -> String? {
         #if TEST_BUILD
         if let fake = FakeResolve.version { return fake == "not installed" ? nil : fake }
         #endif

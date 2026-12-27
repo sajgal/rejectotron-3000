@@ -1,0 +1,2 @@
+# Leaves the empty issue out of the list for visitors, because only the form asks them to leave out private names.
+blank_issues_enabled: false

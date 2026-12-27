@@ -37,7 +37,7 @@ def copy_code(folder):
     """The build writes next to its script, so a copy keeps the builds in the real folder as they are. It gets the archive of
     Sparkle too, but no key."""
     shutil.copytree(ROOT / "mac", folder / "mac")
-    for name in ("select_tool.py", "resolve_ops.py", "index.html"):
+    for name in ("select_tool.py", "resolve_ops.py", "index.html", "LICENSE"):
         shutil.copy(ROOT / name, folder)
     (folder / PUBLIC_KEY_FILE).unlink(missing_ok=True)
     if not (ROOT / ARCHIVE).exists():
@@ -128,6 +128,11 @@ class DiskImageTest(unittest.TestCase):
         self.assertIn(Path("Versions/B/_CodeSignature/CodeResources"), original)
         self.assertEqual(original, content(self.app / "Contents" / "Frameworks" / "Sparkle.framework"))
         self.assertEqual((self.sparkle / "LICENSE").read_bytes(), (self.app / "Contents" / "Resources" / "Licences" / "Sparkle.txt").read_bytes())
+
+    def test_the_app_has_its_own_licence_and_no_other_than_sparkles(self):
+        licences = {path.name: path.read_bytes() for path in (self.app / "Contents" / "Resources" / "Licences").iterdir()}
+        self.assertEqual({"Rejectotron 3000.txt", "Sparkle.txt"}, set(licences))
+        self.assertEqual((ROOT / "LICENSE").read_bytes(), licences["Rejectotron 3000.txt"])
 
     def test_the_app_checks_at_the_public_address_and_installs_nothing_by_itself(self):
         self.assertEqual("https://github.com/sajgal/rejectotron-3000/releases/latest/download/appcast.xml", self.info["SUFeedURL"])

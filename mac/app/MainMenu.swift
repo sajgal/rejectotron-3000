@@ -59,6 +59,9 @@ import AppKit
         .separator(),
         item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
     ])
-    NSApp.helpMenu = add("Help", [])
+    NSApp.helpMenu = add("Help", [
+        item("Report a Problem", #selector(AppDelegate.reportProblem(_:))),
+        item("Rejectotron 3000 Website", #selector(AppDelegate.openWebsite(_:))),
+    ])
     return bar
 }

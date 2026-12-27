@@ -89,6 +89,7 @@ fi
 cp mac/__main__.py select_tool.py resolve_ops.py index.html "$contents/Resources/app/"
 # ditto keeps the links in the framework, and with them its signature.
 ditto "$work/sparkle/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+cp LICENSE "$contents/Resources/Licences/Rejectotron 3000.txt"
 cp "$work/sparkle/LICENSE" "$contents/Resources/Licences/Sparkle.txt"
 swiftc -O -swift-version 6 -target arm64-apple-macos15.0 $flags -F "$contents/Frameworks" -framework Sparkle \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks mac/app/*.swift -o "$contents/MacOS/Rejectotron 3000"

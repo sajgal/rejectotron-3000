@@ -1,0 +1,56 @@
+# Help > Report a Problem fills in the first four fields through the address. It uses the name of this file and the IDs of the
+# fields, so change them in mac/app/HelpPages.swift too.
+name: Report a problem
+description: Something in Rejectotron 3000 does not work.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Reports are public.** Everyone can read what you write and the pictures you add. Leave out client and project names, also in the title, in file names and in screenshots.
+
+        If you came here from Help > Report a Problem in the app, the first four fields are filled in.
+  - type: input
+    id: app-version
+    attributes:
+      label: Rejectotron 3000 version
+      description: Rejectotron 3000 > About Rejectotron 3000 shows it.
+      placeholder: "0.9"
+    validations:
+      required: true
+  - type: input
+    id: resolve-version
+    attributes:
+      label: DaVinci Resolve version
+      description: DaVinci Resolve > About DaVinci Resolve shows it.
+      placeholder: "21.2.2"
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac shows it.
+      placeholder: "15.1"
+    validations:
+      required: true
+  - type: input
+    id: mac-model
+    attributes:
+      label: Mac model and chip
+      description: Apple menu > About This Mac shows both. Leave out the serial number.
+      placeholder: MacBook Air, Apple M2
+    validations:
+      required: true
+  - type: input
+    id: footage
+    attributes:
+      label: Footage type
+      description: The camera and the format of the clips, if the problem has to do with them. Leave out file names.
+      placeholder: Panasonic, H.265 in a MOV file
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? Leave out client and project names.
+    validations:
+      required: true
