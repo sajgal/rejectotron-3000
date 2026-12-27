@@ -39,7 +39,11 @@ You can edit the timeline in Resolve while the app is open. Within a few seconds
 - After a split, the left part keeps the answer and the right part has none.
 - If you delete the clip on screen, the next one appears. If you undo that, it comes back with its answer.
 
-The terminal script does not follow edits. Reload its page after one.
+If you delete the timeline on screen, the app says so. It shows the clips again by itself once you undo that. "Show the open timeline" goes on with the timeline that is open in Resolve. The answers of the deleted timeline stay saved.
+
+If you open another project, the app shows the timeline that is open there, and a line names both. When you open the first project again, the app returns to the same timeline and clip. If you open another timeline of the same project, the app stays where it is. Use its timeline menu to switch.
+
+The terminal script does not follow any of this. Reload its page after a change.
 
 ## Older versions
 
@@ -97,7 +101,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again, and that it follows edits of the timeline. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again, that it follows edits of the timeline and changes of the project, and that a deleted timeline comes back after an undo. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 

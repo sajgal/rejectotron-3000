@@ -150,8 +150,11 @@ def scriptapp(name):
 # A stand-in for Resolve's own scripting module, with one open timeline. Unlike CLIPS_IN_RESOLVE, it runs the real resolve_ops.py.
 # items.json holds ID -> start, end, first and last source frame, and speed. None stands for what Resolve answers in the middle
 # of an edit, and an item without a start answers None to everything. A call without ops.LOCK fails, because only one thread at a
-# time may use Resolve. While the file "trim" exists, still frames are made during an edit. Each call on an item takes as many seconds as the file "delay" says. While the file "stuck" exists, a call on the
-# timeline does not end, and the file "asked" says that it began.
+# time may use Resolve. While the file "trim" exists, still frames are made during an edit. Each call on an item takes as many
+# seconds as the file "delay" says. While the file "stuck" exists, a call on the timeline does not end, and the file "asked" says
+# that it began. timelines.json has the IDs of the timelines that can be found by their ID and of the ones that are listed, and
+# the list is null while Resolve answers None. The first one is open. Each line of the file "projects" is the ID of the open
+# project for one request of the manager, and the last line stays.
 EDITED_TIMELINE = """
 import base64, json, pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
@@ -191,8 +194,14 @@ class Item:
         layout = dict(width=60, height=10, columns=6, rows=1, cellWidth=10, cellHeight=10)
         return {"success": True, "data": base64.b64encode(picture).decode(), **layout}
 
+def timelines():
+    check_lock()
+    return json.loads((FOLDER / "timelines.json").read_text())
+
 class Timeline:
-    GetUniqueId = lambda self: "timeline-1"
+    def __init__(self, timeline_id):
+        self.id = timeline_id
+    GetUniqueId = lambda self: self.id
     GetName = lambda self: "Cut"
     GetSettings = lambda self: {"timelineFrameRate": "24"}
     GetStartFrame = lambda self: 1000
@@ -206,15 +215,21 @@ class Timeline:
         return list(items().values())
 
 class Project:
-    GetUniqueId = lambda self: "project-1"
+    def __init__(self, project_id):
+        self.id = project_id
+    GetUniqueId = lambda self: self.id
     GetName = lambda self: "Project"
-    GetCurrentTimeline = lambda self: Timeline()
-    GetTimelineCount = lambda self: 1
-    GetTimelineByIndex = lambda self, n: Timeline()
-    GetTimelineFromUniqueId = lambda self, timeline_id: Timeline() if timeline_id == "timeline-1" else None
+    GetCurrentTimeline = lambda self: Timeline(timelines()["found"][0]) if timelines()["found"] else None
+    GetTimelineCount = lambda self: None if timelines()["listed"] is None else len(timelines()["listed"])
+    GetTimelineByIndex = lambda self, n: Timeline(timelines()["listed"][n - 1])
+    GetTimelineFromUniqueId = lambda self, timeline_id: Timeline(timeline_id) if timeline_id in timelines()["found"] else None
 
 class Manager:
-    GetCurrentProject = lambda self: Project()
+    def GetCurrentProject(self):
+        first, *rest = (FOLDER / "projects").read_text().split()
+        if rest:
+            (FOLDER / "projects").write_text("\\n".join(rest))
+        return Project(first)
 
 class Resolve:
     IsStudio = lambda self: True
@@ -484,7 +499,7 @@ class ResolveStateTest(ServerTest):
         for resolve, answer in (
             ("closed", {"state": "not connected"}),
             ("no project", {"state": "no timeline"}),
-            ("project open", {"state": "no timeline"}),
+            ("project open", {"state": "no timeline", "project": "project-1"}),
             ("timeline open", ready),
             ("quitting", {"state": "not connected"}),
             ("closed", {"state": "not connected"}),
@@ -525,11 +540,20 @@ class TimelineEditTest(ServerTest):
         super().setUp()
         (self.code / "DaVinciResolveScript.py").write_text(EDITED_TIMELINE)
         self.delay(0)
+        self.open_projects("project-1")
+        self.have_timelines("timeline-1")
         self.edit(a=self.A, b=self.B, c=self.C)
         self.ready_app()
 
     def edit(self, **items):
         self.write_at_once("items.json", items)
+
+    def open_projects(self, *projects):
+        (self.folder / "projects").write_text("\n".join(projects))
+
+    def have_timelines(self, *found, listed=()):
+        """The first timeline is open. "Listed" is for a list that differs from what Resolve finds by its ID."""
+        self.write_at_once("timelines.json", {"found": found, "listed": found if listed == () else listed})
 
     def delay(self, seconds):
         (self.folder / "delay").write_text(str(seconds))
@@ -540,8 +564,8 @@ class TimelineEditTest(ServerTest):
         return json.loads(answer)
 
     def check(self):
-        """What the check that the app makes every 2 seconds says about the timeline on screen."""
-        return self.get("/api/resolve?timeline=timeline-1")
+        """What the check that the app makes every 2 seconds says. The app remembers a timeline in each of two projects."""
+        return self.get("/api/resolve?places=project-1:timeline-1,project-2:timeline-2")
 
     def decide(self, clip, value):
         body = {"timeline": "timeline-1", "clip": clip, "value": value}
@@ -585,8 +609,35 @@ class TimelineEditTest(ServerTest):
                 self.assertEqual(self.check(), {"state": "ready", "project": "project-1"})
                 self.assertEqual(self.ask("/api/clips?timeline=timeline-1", Cookie=self.cookie)[0], 409)
 
-    def test_check_of_a_timeline_that_is_gone_still_says_that_resolve_is_ready(self):
-        self.assertEqual(self.get("/api/resolve?timeline=gone"), {"state": "ready", "project": "project-1"})
+    def test_check_reads_the_remembered_timeline_of_the_open_project(self):
+        self.have_timelines("other", "timeline-1", "timeline-2")
+        for project, timeline in (("project-2", "timeline-2"), ("project-1", "timeline-1")):
+            self.open_projects(project)
+            answer = self.check()
+            self.assertEqual((answer["project"], answer["timeline"]), (project, timeline))
+            self.assertIn("list_id", answer)
+        self.open_projects("project-3")
+        self.assertEqual(self.check(), {"state": "ready", "project": "project-3"})
+
+    def test_check_says_that_the_timeline_was_deleted_until_an_undo(self):
+        shown = self.check()
+        self.have_timelines("other")
+        self.assertEqual(self.check(), {"state": "ready", "project": "project-1", "timeline": "timeline-1", "deleted": True})
+        self.have_timelines()
+        self.assertEqual(self.check(), {"state": "no timeline", "project": "project-1", "timeline": "timeline-1", "deleted": True})
+        self.have_timelines("other", "timeline-1")
+        self.assertEqual(self.check(), shown)
+
+    def test_timeline_is_not_called_deleted_while_resolve_switches_projects(self):
+        ready = {"state": "ready", "project": "project-1"}
+        self.have_timelines("other", listed=None)
+        self.assertEqual(self.check(), ready)
+        self.have_timelines("other", listed=["other", "timeline-1"])
+        self.assertEqual(self.check(), ready)
+        self.have_timelines("other")
+        for projects in (["project-1", "project-2"], ["project-1", "project-1", "project-2"]):
+            self.open_projects(*projects)
+            self.assertEqual(self.check(), ready)
 
     def strip(self, key):
         """The key of the still frames that Python made, and their picture, which here is the source range."""
@@ -635,7 +686,7 @@ class TimelineEditTest(ServerTest):
         self.assertTrue(reading.is_alive(), "Reading the clips was too fast for this test")
 
     def test_still_frames_do_not_wait_for_the_check_of_a_long_timeline(self):
-        self.check_that_still_frames_do_not_wait_for("/api/resolve?timeline=timeline-1")
+        self.check_that_still_frames_do_not_wait_for("/api/resolve?places=project-1:timeline-1")
 
     def test_still_frames_do_not_wait_for_the_update_of_a_long_timeline(self):
         self.check_that_still_frames_do_not_wait_for("/api/clips?timeline=timeline-1")
@@ -919,7 +970,8 @@ class PreviewProgramTest(unittest.TestCase):
         self.assertEqual(self.run_program(film, deny=without_player)[0], 5)
 
 
-# Reads one check per line: seconds, version, process, age of the process, answer of Python, project.
+# Reads one check per line: seconds, version, process, age of the process, answer of Python, project, "deleted" if the timeline was.
+# A line with "forget" stands for a click on "Show the open timeline".
 # Prints the case and its message, or "keep" if the window should stay as it is.
 CHECK_PROGRAM = """
 import Foundation
@@ -927,8 +979,12 @@ import Foundation
 var check = ResolveCheck()
 while let line = readLine() {
     let part = line.components(separatedBy: "|")
+    if line == "forget" {
+        check.forgetTimeline()
+        continue
+    }
     let process = part[2] == "" ? nil : ResolveProcess(id: Int32(part[2])!, age: Double(part[3])!)
-    let answer = part[4] == "" ? nil : ResolveAnswer(state: .init(rawValue: part[4])!, project: part[5] == "" ? nil : part[5])
+    let answer = part[4] == "" ? nil : ResolveAnswer(state: .init(rawValue: part[4])!, project: part[5] == "" ? nil : part[5], deleted: part[6] == "deleted")
     guard let found = check.next(version: part[1] == "" ? nil : part[1], process: process, answer: answer, now: Double(part[0])!) else {
         print("keep")
         continue
@@ -962,6 +1018,10 @@ class ResolveCheckTest(unittest.TestCase):
     )
     ENDING = "|Your clips appear here when Resolve is ready."
     READY = 'ready(project: "p1")'
+    DELETED = (  # From section 5.
+        "This timeline was deleted in Resolve|Your decisions are saved. If you undo the deletion, your clips come back here.|"
+        "Show the open timeline"
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -978,16 +1038,22 @@ class ResolveCheckTest(unittest.TestCase):
         """Each step is the time, what the app finds, and what the window should show then."""
         lines = []
         for now, found, _ in steps:
-            found = {"version": "21.2.2", "process": 7, "age": 100, "answer": "", "project": "", **found}
-            lines.append("|".join(str(found[k]) for k in ("version", "process", "age", "answer", "project")))
+            if found == self.click:
+                lines.append("forget")
+                continue
+            found = {"version": "21.2.2", "process": 7, "age": 100, "answer": "", "project": "", "deleted": "", **found}
+            lines.append("|".join(str(found[k]) for k in ("version", "process", "age", "answer", "project", "deleted")))
             lines[-1] = "%s|%s" % (now, lines[-1])
         done = subprocess.run([self.program], input="\n".join(lines), capture_output=True, text=True, check=True)
-        self.assertEqual(done.stdout.splitlines(), [shown + self.ENDING if "|" in shown else shown for _, _, shown in steps])
+        self.assertEqual(done.stdout.splitlines(), [shown + self.ENDING if "|" in shown and shown != self.DELETED else shown for _, _, shown in steps if shown])
 
     ready = {"answer": "ready", "project": "p1"}
     refused = {"answer": "not connected"}
     empty = {"answer": "no timeline"}
     closed = {"process": ""}
+    deleted = {**ready, "deleted": "deleted"}
+    only_one_deleted = {**empty, "project": "p1", "deleted": "deleted"}
+    click = "Show the open timeline"
 
     def test_first_case_that_applies_is_shown(self):
         self.check(
@@ -1030,6 +1096,22 @@ class ResolveCheckTest(unittest.TestCase):
             (3, self.closed, self.CLOSED),
             (5, {"process": 8, "age": 1, **self.refused}, self.STARTING),
         )
+
+    def test_deleted_timeline_has_its_screen_at_once_and_until_the_undo(self):
+        self.check(
+            (0, self.ready, self.READY),
+            (2, self.deleted, self.DELETED),
+            (4, self.refused, "keep"),
+            (6, self.deleted, self.DELETED),
+            (8, self.ready, self.READY),
+            (10, self.only_one_deleted, self.DELETED),
+            (12, self.ready, self.READY),
+            (14, self.closed, self.CLOSED),
+        )
+
+    def test_open_timeline_is_asked_for_at_once_after_the_only_one_was_deleted(self):
+        empty = {**self.empty, "project": "p1"}
+        self.check((0, self.ready, self.READY), (2, self.only_one_deleted, self.DELETED), (3, self.click, None), (4, empty, self.NO_TIMELINE))
 
     def test_restart_between_two_checks_is_not_a_gap(self):
         self.check((0, self.ready, self.READY), (2, {"process": 8, "age": 1, **self.refused}, self.STARTING))

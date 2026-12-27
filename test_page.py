@@ -19,20 +19,34 @@ from test_resolve import write_film
 
 ROOT = Path(__file__).resolve().parent
 
-# It adds to CLIPS_IN_RESOLVE from test_server.py. The file "project" has the ID of the open project, and each project
-# has one timeline. While the file "hold" exists, reading a timeline waits, and the file "reading" says that it does.
+# It adds to CLIPS_IN_RESOLVE from test_server.py. The file "project" has the ID of the open project. Each project has two
+# timelines with the same clips, "timeline-of-ID" and "second-of-ID". The first is open, or the second while the file "second"
+# exists. While the file "deleted" exists, the first ones are deleted. While the file "hold" exists, reading a timeline waits,
+# and the file "reading" says that it does.
 STAND_IN = """
 import pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
 
+class Timeline(Timeline):
+    def __init__(self, timeline_id):
+        self.id = timeline_id
+    GetUniqueId = lambda self: self.id
+    GetName = lambda self: "Name of " + self.id
+
+def all_timelines(project):
+    names = ["second"] if (FOLDER / "deleted").exists() else ["timeline", "second"]
+    return [Timeline(name + "-of-" + project.GetUniqueId()) for name in names]
+
 Project.GetUniqueId = lambda self: (FOLDER / "project").read_text()
-Project.GetCurrentTimeline = lambda self: Timeline()
-Timeline.GetUniqueId = lambda self: "timeline-of-" + (FOLDER / "project").read_text()
+Project.GetName = lambda self: "Project " + self.GetUniqueId()
+Project.GetTimelineCount = lambda self: len(all_timelines(self))
+Project.GetCurrentTimeline = lambda self: all_timelines(self)[-1 if (FOLDER / "second").exists() else 0]
 
 def get_timeline(project, timeline_id):
-    if timeline_id != Timeline().GetUniqueId():
-        raise NoSuchTimeline("gone")
-    return Timeline()
+    for timeline in all_timelines(project):
+        if timeline.GetUniqueId() == timeline_id:
+            return timeline
+    raise NoSuchTimeline("gone")
 
 def other_items_count(everything, judged, each):
     while (FOLDER / "hold").exists():
@@ -44,8 +58,9 @@ def other_items_count(everything, judged, each):
 # The app's side of the page, in a window that nobody sees. It reads one command per line and answers with one line of JSON.
 #   open PORT SECRET   load the page
 #   show PROJECT       Resolve is ready and has this project open
-#   timeline           the ID of the timeline that the check asks about, or null
-#   list TIMELINE ID   the check has found this list of clips on this timeline
+#   timelines          project ID -> the ID of its timeline that the check asks about
+#   answer JSON        Python has answered the check. The answer is the title of the message in place of the page, or null
+#   click              the user clicks "Show the open timeline"
 #   cover              a message appears in place of the page
 #   creating           whether a clean timeline is being created
 #   reload             what Reload in the right-click menu does
@@ -65,6 +80,8 @@ let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 860),
 window.contentView = page.web
 window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
 window.orderFrontRegardless()
+var check = ResolveCheck()
+var title: String?
 var creating = false
 page.onCreating = { creating = $0 }
 var opened: [String] = []
@@ -94,10 +111,23 @@ func answer(_ value: Any) {
             await untilStarted { page.open(port: Int(address[0])!, secret: address[1]) }
             answer(true)
         case "show": page.show(project: part[1]); answer(true)
-        case "timeline": answer(page.timeline ?? NSNull())
-        case "list":
-            let ids = part[1].split(separator: " ").map(String.init)
-            page.compare(timeline: ids[0], listId: ids[1])
+        case "timelines": answer(page.timelines)
+        case "answer":
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let found = try decoder.decode(ResolveAnswer.self, from: Data(part[1].utf8))
+            if !page.isOutdated(found) {
+                let process = ResolveProcess(id: 1, age: 100)
+                if let next = check.next(version: "22", process: process, answer: found, now: ProcessInfo.processInfo.systemUptime) {
+                    page.show(next)
+                    title = next.message?.title
+                }
+                if let timeline = found.timeline, let listId = found.listId { page.compare(timeline: timeline, listId: listId) }
+            }
+            answer(title ?? NSNull())
+        case "click":
+            page.showOpenTimeline(project: part[1])
+            title = nil
             answer(true)
         case "cover": page.cover(); answer(true)
         case "creating": answer(creating)
@@ -141,7 +171,7 @@ class PageTest(test_server.ServerTest):
         cls.driver = Path(folder.name) / "page-driver"
         main = Path(folder.name) / "main.swift"
         main.write_text(DRIVER)
-        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "TestLog.swift")]
+        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "ResolveCheck.swift", "TestLog.swift")]
         target = ["-swift-version", "6", "-target", "arm64-apple-macos15.0", "-D", "TEST_BUILD"]
         subprocess.run(["swiftc", *target, *sources, main, "-o", cls.driver], check=True)
         cls.real_program = Path(folder.name) / "make-preview"
@@ -260,12 +290,14 @@ class PageTest(test_server.ServerTest):
         self.write_at_once("clips.json", [{"id": name, **film(name), **rest} for name, rest in clips])
 
     def check(self):
-        """What the app does every 2 seconds while it shows the clips."""
-        timeline = self.tell("timeline")
-        if timeline:
-            status, answer = self.ask("/api/resolve?timeline=" + timeline, Cookie="secret=" + test_server.SECRET)
-            self.assertEqual(status, 200, answer)
-            self.tell("list %s %s" % (timeline, json.loads(answer)["list_id"]))
+        """What the app does every 2 seconds. The result is the title of the message in place of the clips."""
+        return self.tell("answer " + self.ask_resolve())
+
+    def ask_resolve(self):
+        places = ",".join(map(":".join, self.tell("timelines").items()))
+        status, answer = self.ask("/api/resolve?places=" + places, Cookie="secret=" + test_server.SECRET)
+        self.assertEqual(status, 200, answer)
+        return answer.decode()
 
     def follow_edit(self, *clips):
         self.edit(*clips)
@@ -468,12 +500,147 @@ class PageTest(test_server.ServerTest):
         self.follow_edit("x", "y")
         self.wait_for_clip("x")
 
-    def test_check_asks_about_a_timeline_only_while_its_clips_are_shown(self):
-        self.assertIsNone(self.tell("timeline"))
+    DELETED = "This timeline was deleted in Resolve"
+
+    def wait_for_timeline(self, timeline):
+        self.wait_until(lambda: (self.look()["timeline"], self.look()["message"]) == (timeline, None), "The page does not show " + timeline)
+
+    def line(self):
+        """The line that names the project and timeline after a change of the project."""
+        return self.js("return $('#switched').textContent")
+
+    def test_page_follows_the_open_project_and_returns_to_the_clip(self):
+        self.show_clip("one", 2)
+        self.assertEqual(self.line(), "")
+        for project, clip in (("two", "a"), ("one", "c")):
+            self.set_project(project)
+            self.assertIsNone(self.check())
+            self.wait_for_timeline("timeline-of-" + project)
+            self.assertEqual(self.look()["clip"], clip)
+            self.assertEqual(self.line(), 'Now showing "Name of timeline-of-%s" from the project "Project %s".' % (project, project))
+
+    def test_line_about_the_project_goes_once_the_user_had_time_to_read_it(self):
         self.show_clip("one", 0)
-        self.assertEqual(self.tell("timeline"), "timeline-of-one")
-        self.tell("cover")
-        self.assertIsNone(self.tell("timeline"))
+        self.js("window.hasFocus = false; document.hasFocus = () => window.hasFocus; secondsToRead = 0.2")
+        self.set_project("two")
+        self.check()
+        self.wait_until(self.line, "There is no line")
+        self.js("await new Promise(done => setTimeout(done, 600))")
+        self.assertNotEqual(self.line(), "")  # Resolve is still in front of the app.
+        self.js("window.hasFocus = true")
+        self.wait_until(lambda: not self.line(), "The line stays")
+
+    def test_other_open_timeline_of_the_same_project_changes_nothing(self):
+        self.show_clip("one", 2)
+        (self.folder / "second").touch()
+        reads = self.js("return reads")
+        self.assertIsNone(self.check())
+        self.assertEqual(self.look(), {"timeline": "timeline-of-one", "clip": "c", "message": None, "dialog": False})
+        self.assertEqual(self.js("return reads"), reads)
+
+    def test_deleted_timeline_comes_back_with_its_clip_and_decisions_after_an_undo(self):
+        self.show_clip("one", 1)
+        self.js("decide('no')")
+        self.wait_for_clip("c")
+        self.js("askCreate()")
+        (self.folder / "deleted").touch()
+        for _ in range(2):
+            self.assertEqual(self.check(), self.DELETED)
+        self.assertEqual((self.look()["clip"], self.look()["dialog"]), (None, False))
+        (self.folder / "deleted").unlink()
+        self.assertIsNone(self.check())
+        self.wait_for_clip("c")
+        self.assertEqual(self.look()["timeline"], "timeline-of-one")
+        self.assertEqual(self.decisions(), {"b": "no"})
+        self.assertEqual(self.line(), "")
+
+    def test_timeline_that_was_deleted_while_another_project_was_open(self):
+        self.show_clip("one", 2)
+        self.set_project("two")
+        self.check()
+        self.wait_for_timeline("timeline-of-two")
+        self.set_project("one")
+        (self.folder / "deleted").touch()
+        self.assertEqual(self.check(), self.DELETED)
+        (self.folder / "deleted").unlink()
+        self.check()
+        self.wait_for_timeline("timeline-of-one")
+        self.assertEqual(self.look()["clip"], "c")
+
+    def test_button_on_the_screen_of_a_deleted_timeline_shows_the_open_one(self):
+        self.show_clip("one", 2)
+        (self.folder / "deleted").touch()
+        late = self.ask_resolve()
+        self.tell("answer " + late)
+        self.tell("click one")
+        self.assertIsNone(self.tell("answer " + late))  # The check had asked before the click.
+        self.wait_for_timeline("second-of-one")
+        self.assertIsNone(self.tell("answer " + late))
+        self.assertIsNone(self.check())
+        (self.folder / "deleted").unlink()
+        self.assertIsNone(self.check())
+        self.assertEqual(self.look()["timeline"], "second-of-one")
+
+    def test_deletion_of_a_timeline_that_the_user_is_leaving_is_not_shown(self):
+        self.show_clip("one", 2)
+        (self.folder / "deleted").touch()
+        late = self.ask_resolve()
+        (self.folder / "hold").touch()
+        self.js("void load('second-of-one')")
+        self.wait_until((self.folder / "reading").exists, "The other timeline is not being read")
+        self.assertIsNone(self.tell("answer " + late))
+        (self.folder / "hold").unlink()
+        self.wait_for_timeline("second-of-one")
+
+    def test_decision_that_fails_after_a_change_of_the_project_leaves_the_new_timeline_alone(self):
+        (self.data / "timeline-of-two.json").write_text('{"decisions": {"b": "yes"}}')
+        self.show_clip("one", 1)
+        self.js("window.realFetch = fetch; window.fetch = (path, o) =>"
+                "path === '/api/decision' ? new Promise((_, reject) => window.fail = reject) : realFetch(path, o)")
+        self.js("decide('no')")
+        self.set_project("two")
+        self.check()
+        self.wait_for_timeline("timeline-of-two")
+        self.js("fail()")
+        self.wait_until(lambda: self.look()["dialog"], "The page does not say that the decision was not saved")
+        self.assertEqual(self.decisions(), {"b": "yes"})
+        self.assertEqual(self.tell("timelines"), {"one": "timeline-of-one", "two": "timeline-of-two"})
+
+    def test_keys_and_buttons_do_nothing_while_another_timeline_is_read(self):
+        self.show_clip("one", 1)
+        (self.folder / "hold").touch()
+        self.set_project("two")
+        self.check()
+        self.wait_until((self.folder / "reading").exists, "The other timeline is not being read")
+        self.js("for (const key of ['1', '2', 'g', 'ArrowRight']) document.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'Digit' + key }));"
+                "$('#toggle').click()")
+        self.assertEqual(self.look()["message"], "Reading the timeline from Resolve…")
+        self.assertEqual(self.js("return now"), 1)
+        self.assertTrue(self.js("return $('#review').hidden && $('#grid').hidden"))
+        (self.folder / "hold").unlink()
+        self.wait_for_timeline("timeline-of-two")
+        self.assertEqual(list(self.data.glob("*.json")), [])
+
+    def test_question_about_the_old_project_closes(self):
+        self.show_clip("one", 1)
+        self.js("decide('no'); askCreate()")
+        self.assertIsNotNone(self.dialog())
+        self.set_project("two")
+        self.check()
+        self.wait_for_timeline("timeline-of-two")
+        self.assertIsNone(self.dialog())
+
+    def test_first_project_was_edited_meanwhile(self):
+        self.show_clip("one", 1)
+        self.set_project("two")
+        self.check()
+        self.wait_for_timeline("timeline-of-two")
+        self.js("setView('grid')")
+        self.edit("a", "c", "d")
+        self.set_project("one")
+        self.check()
+        self.wait_for_clip("c")
+        self.assertEqual(self.js("return view"), "review")
 
     def note(self):
         """The line on the clip, and its button if there is one."""

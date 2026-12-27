@@ -36,6 +36,11 @@
   #bar i.yes { background: var(--yes); } #bar i.no { background: var(--no); }
   #bar i.now { box-shadow: 0 -4px 0 var(--focus); }
 
+  #switched { position: relative; z-index: 1; text-align: center; }
+  #switched span { position: absolute; top: 26px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 64px);
+                   background: #000b; padding: 4px 10px; border-radius: 4px; pointer-events: none; }
+  #switched span:empty { display: none; }
+
   #review { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; }
   #stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 6px; overflow: hidden; }
   #stage.yes { box-shadow: 0 0 0 6px var(--yes); } #stage.no { box-shadow: 0 0 0 6px var(--no); }
@@ -86,6 +91,7 @@
 </header>
 <div id="older" hidden><span></span><button></button></div>
 <div id="bar" aria-hidden="true"></div>
+<div id="switched" role="status"><span></span></div>
 
 <main id="review" hidden>
   <div id="stage">
@@ -114,7 +120,8 @@
 const $ = s => document.querySelector(s);
 let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, readFailed = false;
 let isShown = false, updating = false; // Whether the timeline is read and nothing covers it, and whether an edit in Resolve is being read.
-let lastPlace = null; // The clips and the current one when the page last had clips. An edit may remove that one.
+const lastPlaces = new Map(); // Timeline -> its clips, the current one and the view when the page last had clips. An edit may remove that one.
+let secondsToRead = 6, switchTimer;
 let soundOn = true, previewSpeed = 1;
 const stripCache = new Map(); // By the key of the clip
 
@@ -188,17 +195,17 @@ const blank = cell => cell.removeAttribute('style');
 function refresh() {
   const yes = count('yes'), no = count('no'), left = data.clips.length - yes - no;
   $('#counts').innerHTML = `<b class="y">${yes}</b> yes, <b class="n">${no}</b> no, <b>${left}</b> undecided`;
-  $('#create').disabled = busy || !no;
+  $('#create').disabled = busy || !isShown || !no;
   $('#create').title = no ? '' : 'Reject at least one clip first';
   [...$('#bar').children].forEach((e, n) => { e.className = (decision(data.clips[n]) || '') + (n === now ? ' now' : ''); });
   const clip = data.clips[now];
-  if (clip) lastPlace = { timeline: data.timeline, clips: data.clips, now };
+  if (clip) lastPlaces.set(data.timeline, { clips: data.clips, now, view });
   if (clip) for (const v of ['yes', 'no']) {
     $('#stage').classList.toggle(v, decision(clip) === v);
     $('#' + v).classList.toggle('on', decision(clip) === v);
     $('#' + v).setAttribute('aria-pressed', decision(clip) === v);
   }
-  tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null, yes, no });
+  if (isShown) tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null, yes, no });
 }
 
 function note(text, button, onClick) {
@@ -352,8 +359,8 @@ function allowSound() {
 }
 
 async function decide(value) {
-  const clip = data.clips[now];
-  if (!clip || busy) return;
+  const shown = data, clip = shown.clips[now];
+  if (!clip || busy || !isShown) return;
   const old = decision(clip), next = old === value ? null : value;
   if (next) data.decisions[clip.id] = next; else delete data.decisions[clip.id];
   refresh();
@@ -361,7 +368,8 @@ async function decide(value) {
   if (next) { if (now + 1 < data.clips.length) show(now + 1); else setView('grid'); }
   try { await saved; }
   catch (error) {
-    if (old) data.decisions[clip.id] = old; else delete data.decisions[clip.id];
+    // Another timeline may be on screen by now. It can have a clip with the same ID.
+    if (old) shown.decisions[clip.id] = old; else delete shown.decisions[clip.id];
     refresh();
     tell('Your last decision was not saved', [error.message]);
   }
@@ -378,6 +386,7 @@ function setView(next) {
   view = next;
   $('#review').hidden = view !== 'review';
   $('#grid').hidden = view !== 'grid';
+  if (lastPlaces.has(data.timeline)) lastPlaces.get(data.timeline).view = view;
   $('#toggle').firstChild.data = view === 'grid' ? 'Review' : 'Overview';
   if (view === 'review') return show(now);
   loadToken++;
@@ -433,7 +442,7 @@ function nextDialog() {
 function askCreate(changed) {
   const yes = count('yes'), no = count('no'), skipped = data.clips.length - yes - no;
   const name = $('#timeline').selectedOptions[0].textContent, clips = n => n === 1 ? '1 clip' : n + ' clips';
-  if (busy) return;
+  if (busy || !isShown) return;
   if (!no) {
     if (changed) tell('The timeline changed in Resolve', ['It has no rejected clips now, so there is nothing to leave out.']);
     return;
@@ -497,7 +506,7 @@ function warnIfOlder(ask) {
 
 // The report is called once the timeline is read or could not be read, and may open a dialog.
 // With a report, only the yellow bar warns about an older version. The same goes for a return to a clip.
-// The app passes the clip where the user was, or null. If that timeline is gone, this reads the one that is open in Resolve.
+// The app passes the clip where the user was, or null. If that timeline is gone, the next check of the app says what to show.
 async function load(timeline, report, clip) {
   const read = ++reads;
   loadToken++;
@@ -506,34 +515,55 @@ async function load(timeline, report, clip) {
   queue.forEach(job => job.reject(new Error('Timeline changed')));
   queue = [];
   hideClips();
+  tellApp('reading');
   let answer, failure;
   try { answer = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
   catch (error) { failure = error; }
   if (read !== reads) return report?.(false); // Another read has started, or a message covers the page.
   if (failure) {
-    if (failure.status === 404 && clip !== undefined) return load();
-    readFailed = true;
-    $('#message').textContent = failure.message;
+    if (!app || failure.status !== 404 || clip === undefined) {
+      readFailed = true;
+      $('#message').textContent = failure.message;
+    }
     report?.(false);
     tellApp('not read');
     return;
   }
+  const isOtherProject = data && data.project_id !== answer.project_id;
   data = answer;
+  isShown = true;
   readFailed = false;
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   drawBar();
   const first = data.clips.findIndex(c => !decision(c)), last = findPlace(clip);
+  const lastView = lastPlaces.get(data.timeline)?.view ?? view;
   now = Math.max(0, last < 0 ? first : last);
   refresh();
+  nameProject(isOtherProject);
   report?.(true);
   data.unfinished.forEach(askAboutUnfinished);
   warnIfOlder(!report && !clip);
-  isShown = true;
   tellApp('read');
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
-  setView(last >= 0 ? view : first < 0 ? 'grid' : 'review');
+  setView(last >= 0 ? lastView : first < 0 ? 'grid' : 'review');
+}
+
+// Says what the page shows after another project was opened. The user may still be in Resolve then, so the line stays until
+// this window was in front for a few seconds. A load in the same project removes it.
+function nameProject(isOther) {
+  const line = $('#switched span');
+  clearInterval(switchTimer);
+  line.textContent = isOther ? `Now showing "${$('#timeline').selectedOptions[0].textContent}" from the project "${data.project}".` : '';
+  if (!isOther) return;
+  let left = secondsToRead;
+  switchTimer = setInterval(() => {
+    if (document.hasFocus() && !$('#dialog').open) left -= 0.2;
+    if (left > 0) return;
+    clearInterval(switchTimer);
+    line.textContent = '';
+  }, 200);
 }
 
 // Where the clip with this ID is now. If it was removed, this is the next one, or the new last one.
@@ -541,10 +571,16 @@ async function load(timeline, report, clip) {
 function findPlace(id) {
   const places = new Map(data.clips.map((c, n) => [c.id, n]));
   if (places.has(id)) return places.get(id);
-  if (lastPlace?.timeline !== data.timeline || lastPlace.clips[lastPlace.now].id !== id) return -1;
+  const lastPlace = lastPlaces.get(data.timeline);
+  if (!lastPlace || lastPlace.clips[lastPlace.now].id !== id) return -1;
   if (!lastPlace.clips.some(c => places.has(c.id))) return -1;
   const next = lastPlace.clips.slice(lastPlace.now).find(c => places.has(c.id));
   return next ? places.get(next.id) : data.clips.length - 1;
+}
+
+function lastClipId() {
+  const place = lastPlaces.get(data.timeline);
+  return place?.clips[place.now].id;
 }
 
 function drawBar() {
@@ -567,7 +603,7 @@ async function compareClips(timeline, listId) {
 }
 
 function updateClips({ clips, others, list_id, decisions }) {
-  if (!clips.length || !data.clips.length) { load(data.timeline, () => {}, lastPlace?.clips[lastPlace.now].id); return; }
+  if (!clips.length || !data.clips.length) { load(data.timeline, () => {}, lastClipId()); return; }
   const clip = data.clips[now];
   // The page knows a decision before Python has saved it, so only clips that are new here take the saved one.
   for (const c of data.clips) decisions[c.id] = decision(c);
@@ -605,7 +641,7 @@ function cover() {
 
 $('#strip').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'cell' })));
 $('#timeline').onchange = e => { e.target.blur(); load(e.target.value); };
-$('#toggle').onclick = () => setView(view === 'grid' ? 'review' : 'grid');
+$('#toggle').onclick = () => { if (isShown && data.clips.length) setView(view === 'grid' ? 'review' : 'grid'); };
 $('#create').onclick = () => askCreate();
 $('#dialog').onclose = nextDialog;
 $('#yes').onclick = () => decide('yes');
@@ -636,7 +672,7 @@ $('#stage').onclick = () => { const v = $('#video'); v.paused ? v.play().catch((
 document.addEventListener('pointerup', allowSound);
 document.addEventListener('keyup', allowSound);
 document.addEventListener('keydown', e => {
-  if (!data || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
+  if (!isShown || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
   // Number keys go by position, because some keyboard layouts type a letter or symbol there.
   const digit = /^(?:Digit|Numpad)([12])$/.exec(e.code);
   const key = digit ? digit[1] : e.key.toLowerCase();

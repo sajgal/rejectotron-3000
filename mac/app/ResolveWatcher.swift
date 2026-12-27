@@ -6,7 +6,7 @@ import AppKit
 @MainActor final class ResolveWatcher: NSObject {
     /// Called after every check that has something to say, also if nothing changed.
     var onCase: ((ResolveCase) -> Void)?
-    /// Called after every check that has read the timeline on screen, with the ID of the timeline and of its list of clips.
+    /// Called after every check that has read the remembered timeline of the open project, with the ID of the timeline and of its list of clips.
     var onList: ((_ timeline: String, _ listId: String) -> Void)?
     /// Asks Python for its connection. Called only while Resolve runs, with the copy that runs.
     var ask: ((_ resolve: URL) async -> ResolveAnswer?)?
@@ -63,6 +63,12 @@ import AppKit
             decide(answer: answer)
             if let timeline = answer.timeline, let listId = answer.listId { onList?(timeline, listId) }
         }
+    }
+
+    /// Checks again, and says at once if no timeline is open. Call this only after a click.
+    func lookForOpenTimeline() {
+        check.forgetTimeline()
+        checkNow()
     }
 
     /// Opens Resolve. Call this only after a click.

@@ -129,9 +129,9 @@ def connection_state():
         if not resolve.IsStudio():
             return {"state": "not studio"}
         project = resolve.GetProjectManager().GetCurrentProject()
-        if not project or not project.GetCurrentTimeline():
+        if not project:
             return {"state": "no timeline"}
-        return {"state": "ready", "project": project.GetUniqueId()}
+        return {"state": "ready" if project.GetCurrentTimeline() else "no timeline", "project": project.GetUniqueId()}
     except TypeError as error:
         if is_from_stopped_resolve(error):
             return {"state": "not connected"}
@@ -147,6 +147,20 @@ def get_timeline(project, timeline_id):
 
 def all_timelines(project):
     return [project.GetTimelineByIndex(i) for i in range(1, project.GetTimelineCount() + 1)]
+
+
+def is_deleted(project_id, timeline_id):
+    """Whether this project is open and really has no such timeline.
+
+    One None from GetTimelineFromUniqueId is not enough, because Resolve may answer that for a moment while it switches projects.
+    """
+    project = get_project()
+    if project.GetUniqueId() != project_id or project.GetTimelineCount() is None:
+        return False
+    listed = [t and t.GetUniqueId() for t in all_timelines(project)]
+    if None in listed or timeline_id in listed:
+        return False
+    return get_project().GetUniqueId() == project_id
 
 
 def judged_items(timeline):

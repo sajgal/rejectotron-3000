@@ -54,13 +54,8 @@ import SwiftUI
     private func show(_ found: ResolveCase) {
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
-        if case .ready(let project) = found {
-            page.show(project: project)
-            show(message: nil)
-        } else {
-            page.cover()
-            show(message: found.message)
-        }
+        page.show(found)
+        show(message: found.message)
     }
 
     /// Shows a message in place of the page, or the page if there is none.
@@ -80,12 +75,22 @@ import SwiftUI
         case .openDownloadPage: NSWorkspace.shared.open(Self.downloadPage)
         case .openResolve: watcher.openResolve()
         case .showResolve: watcher.showResolve()
+        case .showOpenTimeline: showOpenTimeline()
         }
+    }
+
+    /// The page shows at once that it reads, because the next check can take seconds.
+    private func showOpenTimeline() {
+        guard case .deleted(let project) = lastCase else { return }
+        page.showOpenTimeline(project: project)
+        show(.ready(project: project))
+        watcher.lookForOpenTimeline()
     }
 
     private func askPython(resolve: URL) async -> ResolveAnswer? {
         if server == nil { startPython(resolve: resolve) }
-        return await server?.askAboutResolve(timeline: page.timeline)
+        guard let answer = await server?.askAboutResolve(timelines: page.timelines), !page.isOutdated(answer) else { return nil }
+        return answer
     }
 
     private func startPython(resolve: URL) {

@@ -371,20 +371,32 @@ def unfinished_to_ask_about(project):
         return []
 
 
-def resolve_state(timeline_id):
-    """The state of Resolve and the list of the timeline on screen, for the check that the app makes every 2 seconds.
+def resolve_state(places):
+    """The state of Resolve and of one timeline, for the check that the app makes every 2 seconds.
 
-    The list is left out if the timeline is not in the open project, or if it is being edited at this moment.
+    "Places" is project ID -> the ID of the timeline that the app shows or last showed in that project. The answer is about the
+    one of the open project. It says that this timeline was deleted, or which list of clips it has. It says neither if there is
+    no such timeline or if Resolve is changing it at this moment.
     """
     with ops.LOCK:
         state = ops.connection_state()
-    if state["state"] != "ready" or not timeline_id:
+    timeline_id = places.get(state.get("project"))
+    if not timeline_id:
         return state
     try:
         with ops.LOCK:
-            timeline = ops.get_timeline(ops.get_project(), timeline_id)
+            project = ops.get_project()
+            if project.GetUniqueId() != state["project"]:
+                return state  # Another project was opened just now. The next check reads that one.
+            try:
+                timeline = ops.get_timeline(project, timeline_id)
+            except ops.NoSuchTimeline:
+                deleted = ops.is_deleted(state["project"], timeline_id)
+                return {**state, "timeline": timeline_id, "deleted": True} if deleted else state
+            if state["state"] != "ready":
+                return state
             judged, base = ops.judged_items(timeline), ops.timeline_base(timeline)
-        places = in_turns(judged, lambda item: ops.clip_place(item, base))
+        found = in_turns(judged, lambda item: ops.clip_place(item, base))
     except ops.NotConnected:
         return {"state": "not connected"}
     except ops.ResolveError:
@@ -393,7 +405,7 @@ def resolve_state(timeline_id):
         if ops.is_from_stopped_resolve(error):
             return {"state": "not connected"}
         raise
-    return {**state, "timeline": timeline_id, "list_id": list_id(places)}
+    return {**state, "timeline": timeline_id, "list_id": list_id(found)}
 
 
 def session(timeline_id):
@@ -565,7 +577,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/resolve":
-            self.reply(resolve_state(query.get("timeline")))
+            places = filter(None, query.get("places", "").split(","))
+            self.reply(resolve_state(dict(place.split(":") for place in places)))
         elif url.path == "/api/session":
             self.reply(session(query.get("timeline")))
         elif url.path == "/api/clips":

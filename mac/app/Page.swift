@@ -18,6 +18,7 @@ import WebKit
     /// What the page sends with tellApp in index.html.
     private enum Event: String {
         case started
+        case reading
         case place
         case read
         case notRead = "not read"
@@ -39,13 +40,15 @@ import WebKit
     private var places: [String: Place] = [:]
     private var address: URLRequest?
     private var isStarted = false
+    /// Whether the page is reading a timeline, because of show(project:) or because the user chose one.
     private var isReading = false
     /// Whether the page has to read a timeline before it is shown.
     private var needsTimeline = true
     private var isCovered = false
-    /// The timeline whose clips the page shows, or nil while it shows none.
-    var timeline: String? { needsTimeline || isReading || isCovered ? nil : shownTimeline }
-    private var shownTimeline: String?
+    /// The project of the timeline that the page read last.
+    private var shownProject: String?
+    /// The timeline that the user went through in each project, by the ID of the project. The check asks about them.
+    var timelines: [String: String] { places.mapValues(\.timeline) }
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -78,18 +81,39 @@ import WebKit
         if let address { web.load(address) }
     }
 
-    /// Shows the clips. After a message or a failure, it reads the timeline again and returns to the last place in this project.
+    /// Shows the clips, or stops the video because a message covers the page.
+    func show(_ found: ResolveCase) {
+        if case .ready(let project) = found { show(project: project) } else { cover() }
+    }
+
+    /// Shows the clips. After a message, a failure or a change of the project, it reads the timeline and returns to the last
+    /// place in this project.
     func show(project: String) {
         isCovered = false
-        guard isStarted, needsTimeline, !isReading else { return }
+        guard isStarted, !isReading, needsTimeline || project != shownProject else { return }
+        if !needsTimeline { call("cover()") } // A question about the old project must not stay open.
+        needsTimeline = true
         isReading = true
         let place = places[project]
         call("load(timeline, undefined, clip)", ["timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull()])
     }
 
-    /// Tells the page which list of clips the timeline has in Resolve. The page updates its own list if that is another one.
+    /// Forgets the deleted timeline of this project and shows the one that is open in Resolve.
+    func showOpenTimeline(project: String) {
+        places[project] = nil
+        show(project: project)
+    }
+
+    /// Whether this says that a timeline was deleted that the user has left since the check asked, or is leaving now.
+    func isOutdated(_ answer: ResolveAnswer) -> Bool {
+        guard answer.deleted == true, let project = answer.project else { return false }
+        return isReading || places[project]?.timeline != answer.timeline
+    }
+
+    /// Tells the page which list of clips the timeline has in Resolve. The page updates its own list if it shows that timeline
+    /// with another one.
     func compare(timeline: String, listId: String) {
-        guard timeline == self.timeline else { return }
+        guard !needsTimeline, !isReading, !isCovered else { return }
         call("compareClips(timeline, listId)", ["timeline": timeline, "listId": listId])
     }
 
@@ -129,9 +153,11 @@ import WebKit
             needsTimeline = true
             onCreating?(false)
             onStarted?()
+        case .reading:
+            isReading = !isCovered // The page drops what it reads under a message.
         case .place:
             guard let project = body["project"] as? String, let timeline = body["timeline"] as? String else { return }
-            shownTimeline = timeline
+            shownProject = project
             places[project] = Place(timeline: timeline, clip: body["clip"] as? String)
         case .read:
             isReading = false

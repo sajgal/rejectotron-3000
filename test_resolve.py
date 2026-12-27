@@ -342,12 +342,13 @@ def notices_a_changed_timeline(bench):
 def follows_edits(bench):
     timeline = bench.example()
     timeline_id, first = timeline.GetUniqueId(), timeline.GetStartFrame()
+    places = {bench.project.GetUniqueId(): timeline_id}
     page = select_tool.session(timeline_id)
     names = {clip["id"]: "clip %d" % (n + 1) for n, clip in enumerate(page["clips"])}
     items = ops.judged_items(timeline)
 
     def check():
-        return select_tool.resolve_state(timeline_id)["list_id"]
+        return select_tool.resolve_state(places)["list_id"]
 
     def place(clip):
         return names.get(clip["id"], "new"), clip["start"], clip["source"]
@@ -381,6 +382,26 @@ def follows_edits(bench):
         last = found
 
 
+@check("Tells a deleted timeline from a renamed one and from one of another project")
+def notices_a_deleted_timeline(bench):
+    project_id, pool = bench.project.GetUniqueId(), bench.project.GetMediaPool()
+    second = bench.timeline("second", [dict(at=0, start=0, frames=24)])
+    timeline = bench.example()
+    timeline_id = timeline.GetUniqueId()
+    places = {"another project": "another timeline", project_id: timeline_id}
+    shown = select_tool.resolve_state(places)
+    expect("The timeline of the open project", (shown["project"], shown["timeline"], "deleted" in shown), (project_id, timeline_id, False))
+    timeline.SetName(PREFIX + " renamed")
+    expect("After it was renamed", select_tool.resolve_state(places), shown)
+    ops.open_timeline(bench.project, second)
+    expect("After another one was opened", select_tool.resolve_state(places), shown)
+    expect("With a timeline of another project only", select_tool.resolve_state({"another project": timeline_id}), {"state": "ready", "project": project_id})
+    for what, gone, state in (("it was deleted", timeline, "ready"), ("the last one was deleted", second, "no timeline")):
+        if not pool.DeleteTimelines([gone]):
+            raise Stop("Resolve could not delete a test timeline.")
+        expect("After " + what, select_tool.resolve_state(places), {"state": state, "project": project_id, "timeline": timeline_id, "deleted": True})
+
+
 @check("Makes new still frames for a trimmed clip and keeps the old ones for an undo")
 def still_frames_follow_a_trim(bench):
     timeline = bench.example()
@@ -412,7 +433,7 @@ def times_the_check(bench, timeline):
     alone = [frames() for _ in range(10)]
     bench.say("Still frames alone: %.2f seconds, at most %.2f." % (statistics.median(alone), max(alone)))
     for what, action in (
-        ("The check", lambda: select_tool.resolve_state(timeline_id)),
+        ("The check", lambda: select_tool.resolve_state({bench.project.GetUniqueId(): timeline_id})),
         ("The update after an edit", lambda: select_tool.edited_clips(timeline_id)),
     ):
         took = statistics.median(seconds(action) for _ in range(5))
@@ -468,6 +489,7 @@ class Bench:
         self.resolve = resolve
         self.manager = manager
         self.project = project
+        self.project_id = project.GetUniqueId()
         self.film_path = folder / (PREFIX + " film.mov")
         self.music_path = folder / (PREFIX + " music.wav")
         write_film(self.film_path)
@@ -487,8 +509,9 @@ class Bench:
     def assert_open(self):
         """Another project may have been opened by hand while the script runs."""
         current = self.manager.GetCurrentProject()
-        if not current or current.GetUniqueId() != self.project.GetUniqueId():
+        if not current or current.GetUniqueId() != self.project_id:
             raise Stop("The test project is no longer open in Resolve, so the script stopped.")
+        self.project = current  # After a visit to another project, the old object answers None to every call.
 
     def import_media(self):
         pool = self.project.GetMediaPool()

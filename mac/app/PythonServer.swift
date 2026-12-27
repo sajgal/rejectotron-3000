@@ -55,12 +55,13 @@ import Security
         }
     }
 
-    /// Whether Python can reach Resolve and which clips the timeline on screen has, or nil if it gave no answer.
-    /// This can take seconds, because a call to Resolve can.
-    func askAboutResolve(timeline: String?) async -> ResolveAnswer? {
+    /// Whether Python can reach Resolve and which clips the remembered timeline of the open project has, or nil if it gave no
+    /// answer. The timelines are by the ID of their project. This can take seconds, because a call to Resolve can.
+    func askAboutResolve(timelines: [String: String]) async -> ResolveAnswer? {
         guard let address else { return nil }
         var url = URL(string: "http://localhost:\(address.port)/api/resolve")!
-        if let timeline { url.append(queryItems: [URLQueryItem(name: "timeline", value: timeline)]) }
+        let places = timelines.map { "\($0):\($1)" }.joined(separator: ",")
+        url.append(queryItems: [URLQueryItem(name: "places", value: places)])
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false // The session would replace the cookie with its own.
         request.setValue("secret=\(address.secret)", forHTTPHeaderField: "Cookie")

@@ -10,10 +10,12 @@ struct ResolveAnswer: Decodable {
     }
 
     let state: State
-    /// The ID of the open project, if the state is ready.
+    /// The ID of the open project, if there is one.
     let project: String?
-    /// The timeline that the app asked about, if it is in the open project and nobody is editing it at this moment.
+    /// The timeline that the app remembers in the open project. Nil if there is none, or if Resolve is changing it at this moment.
     var timeline: String?
+    /// True if that timeline is no longer in the project.
+    var deleted: Bool?
     /// Another text after each edit that adds, removes, moves or trims a clip of that timeline or changes its speed.
     var listId: String?
 }
@@ -48,8 +50,9 @@ struct ResolveCheck {
         if Self.isTooOld(version) { return .tooOld(version: version) }
         guard let process else { return .closed }
         guard let answer else { return nil }
+        if answer.state == .ready { lastTimeline = now }
+        if answer.deleted == true, let project = answer.project { return .deleted(project: project) }
         if answer.state == .ready, let project = answer.project {
-            lastTimeline = now
             return .ready(project: project)
         }
         if let lastTimeline, now - lastTimeline < Self.longestGap { return nil }
@@ -68,6 +71,11 @@ struct ResolveCheck {
     mutating func sawTimeline(now: TimeInterval) {
         lastTimeline = now
     }
+
+    /// Call this when the user asks for the open timeline. If there is none, the next check says so at once.
+    mutating func forgetTimeline() {
+        lastTimeline = nil
+    }
 }
 
 enum ResolveCase: Equatable {
@@ -77,6 +85,8 @@ enum ResolveCase: Equatable {
     case starting
     case noConnection
     case noTimeline
+    /// The timeline that the app shows in the open project was deleted.
+    case deleted(project: String)
     case ready(project: String)
 
     /// What the window shows in place of the clips, or nil if it shows the clips.
@@ -119,6 +129,11 @@ enum ResolveCase: Equatable {
                 title: "Open a timeline in Resolve",
                 text: "Open your project, then double-click the timeline you want to go through.",
                 button: .showResolve, ending: clipsAppear)
+        case .deleted:
+            return Message(
+                title: "This timeline was deleted in Resolve",
+                text: "Your decisions are saved. If you undo the deletion, your clips come back here.",
+                button: .showOpenTimeline)
         case .ready:
             return nil
         }
@@ -131,6 +146,7 @@ struct Message: Equatable {
         case openDownloadPage = "Open the download page"
         case openResolve = "Open Resolve"
         case showResolve = "Show Resolve"
+        case showOpenTimeline = "Show the open timeline"
     }
 
     let title: String

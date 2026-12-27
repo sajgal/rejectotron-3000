@@ -23,6 +23,8 @@ To try something, write a file and run it with `python3 test_resolve.py --try FI
 - `LoadProject` returned `None` for a project that is not in the open folder. The documentation says that it raises. Expect both.
 - A loaded project stays in memory. `CloseProject` it after you switch away, then `DeleteProject` works.
 - A project keeps its open timeline when you switch away and back.
+- After a switch, the object of the old project answers `None` to every call, also when that project is open again. Ask for a new one.
+- 2,500 reads during switches by script never showed a mix of two projects. A new project has no open timeline and a timeline count of 0.
 - `GetProjectLastModifiedTime` returned `None`. `GetProjectAttributesInCurrentFolder` has the date.
 
 ## When Resolve stops
