@@ -18,7 +18,7 @@ import SwiftUI
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Rejectotron 3000"
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = page.web.underPageBackgroundColor
+        window.backgroundColor = Page.background
         window.contentMinSize = NSSize(width: 800, height: 560)
         window.contentView = page.web
         window.isReleasedWhenClosed = false

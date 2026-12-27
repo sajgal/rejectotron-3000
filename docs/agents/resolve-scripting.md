@@ -33,7 +33,6 @@ This was tested with a creation from 500 clips.
 - A force quit lost the last changes. The rejected clips that were deleted about 0.1 seconds earlier were back. In another try, a `SetName` just before the force quit was kept.
 - After a force quit, wait 2 seconds before `open`. Without the wait, it once failed with error -600. Resolve accepted connections 7 to 8 seconds after `open`.
 - After a restart, Resolve opened a new "Untitled Project" and not the last project. `clean_up` in `test_resolve.py` connects again and opens the test project.
-
 - For about 5 seconds before the process ends, a quitting Resolve reports an empty "Untitled Project" and then accepts no connection.
 
 ## Connecting

@@ -21,7 +21,7 @@ struct ResolveProcess {
     let age: TimeInterval
 }
 
-/// Chooses what the window shows. It knows no windows and asks nobody, so test_server.py can try it.
+/// Chooses what the window shows. It opens no window and sends no request, so test_server.py can try it.
 struct ResolveCheck {
     static let oldestVersion = "21.2.2"
     static let longestStart: TimeInterval = 60

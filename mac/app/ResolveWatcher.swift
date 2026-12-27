@@ -21,6 +21,7 @@ import AppKit
     private static let identifier = "com.blackmagic-design.DaVinciResolve"
     private var check = ResolveCheck()
     private var isAsking = false
+    private var isStopped = false
     private var timer: Timer?
     /// When each running copy was first seen, for one that macOS has no start time for.
     private var firstSeen: [pid_t: Date] = [:]
@@ -38,14 +39,15 @@ import AppKit
         checkNow()
     }
 
+    /// Stops for good.
     func stop() {
         timer?.invalidate()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        isPaused = true
+        isStopped = true
     }
 
     @objc func checkNow() {
-        guard !isPaused else { return }
+        guard !isPaused, !isStopped else { return }
         let resolve = findRunning()
         decide(answer: nil)
         // An answer can take seconds. The next checks still look at the app itself meanwhile.
@@ -55,7 +57,7 @@ import AppKit
             let answer = await ask(url)
             isAsking = false
             // The answer may be about a copy that has quit since.
-            guard !isPaused, let answer, findRunning()?.processIdentifier == resolve.processIdentifier else { return }
+            guard !isPaused, !isStopped, let answer, findRunning()?.processIdentifier == resolve.processIdentifier else { return }
             decide(answer: answer)
         }
     }

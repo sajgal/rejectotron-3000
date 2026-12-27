@@ -380,8 +380,10 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
         try:
             project.SetCurrentTimeline(user_timeline)
             deleted = clean and project.GetMediaPool().DeleteTimelines([clean])
-        except TypeError:  # Every call to a Resolve that has quit fails with this.
-            raise ClosedDuringCreation() from error
+        except TypeError as failure:
+            if is_from_stopped_resolve(failure):
+                raise ClosedDuringCreation() from error
+            raise
         if deleted:
             forget(clean_id)
         elif clean:

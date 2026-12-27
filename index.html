@@ -109,11 +109,11 @@
 
 <script>
 const $ = s => document.querySelector(s);
-let data, now = 0, view = 'review', busy = false, loadToken = 0, readFailed = false;
+let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, readFailed = false;
 let soundOn = true, previewSpeed = 1;
 const stripCache = new Map();
 
-// Tells the Mac app what it has to know. The terminal script has nobody to tell.
+// Sends an event to the Mac app, which handles it in Page.swift. The terminal script has no app.
 const app = window.webkit?.messageHandlers?.app;
 const tellApp = (event, details) => app?.postMessage({ event, ...details });
 
@@ -403,16 +403,28 @@ function warnIfOlder(ask) {
 
 // The report is called once the timeline is read or could not be read, and may open a dialog.
 // With a report, only the yellow bar warns about an older version. The same goes for a return to a clip.
-// Gives the error if the timeline could not be read.
+// The app passes the clip where the user was, or null. If that timeline is gone, this reads the one that is open in Resolve.
 async function load(timeline, report, clip) {
+  const read = ++reads;
   loadToken++;
   dialogs = [];
   $('#create').disabled = true;
   queue.forEach(job => job.reject(new Error('Timeline changed')));
   queue = [];
   hideClips();
-  try { data = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
-  catch (error) { readFailed = true; $('#message').textContent = error.message; report?.(false); tellApp('not read'); return error; }
+  let answer, failure;
+  try { answer = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
+  catch (error) { failure = error; }
+  if (read !== reads) return report?.(false); // Another read has started, or a message covers the page.
+  if (failure) {
+    if (failure.status === 404 && clip !== undefined) return load();
+    readFailed = true;
+    $('#message').textContent = failure.message;
+    report?.(false);
+    tellApp('not read');
+    return;
+  }
+  data = answer;
   readFailed = false;
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
@@ -437,14 +449,9 @@ function hideClips() {
   $('#message').hidden = false;
 }
 
-// The app calls this when Resolve is ready. Without a timeline, it reads the one that is open in Resolve.
-async function returnTo(timeline, clip) {
-  const error = await load(timeline, undefined, clip);
-  if (error?.status === 404) await load();
-}
-
 // The app calls this when a message covers the page. A question may be out of date when the clips are back.
 function cover() {
+  reads++;
   loadToken++;
   readFailed = false;
   hideClips();

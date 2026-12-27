@@ -35,7 +35,7 @@ struct MessageView: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 600, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(white: 0x16 / 255))
+        .background(Color(nsColor: Page.background))
     }
 
     private func secondary(_ text: String) -> some View {
