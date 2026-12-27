@@ -171,7 +171,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `website/` holds the one page for https://sajgal.github.io/rejectotron-3000. Open `website/index.html` to see it. It has no scripts and loads nothing from other addresses. `website/icon.svg` is a copy of `mac/icon.svg`.
 
-**Add the pictures.** The page has two empty places. Both pictures are PNG files, 1424 pixels wide, which is twice the width of the column. The height is free.
+**Add the pictures.** The page has two empty places. Both pictures are PNG files, 1424 pixels wide, which is twice the width of the column. The height can be any number.
 
 | File | What it shows |
 | --- | --- |
@@ -182,7 +182,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 2. Make each picture 1424 pixels wide. Replace `SCREENSHOT` with its file, and use `website/open-anyway.png` for the second one:
 
    ```bash
-   sips --resampleWidth 1424 SCREENSHOT --out website/app-window.png
+   sips -s format png --resampleWidth 1424 SCREENSHOT --out website/app-window.png
    ```
 
    This prints the heights:
@@ -192,10 +192,11 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
    ```
 
 3. In `website/index.html`, replace each `<div class="shot ...">` with the `<img>` line from the comment above it. Write the height in place of `HEIGHT`, and delete the comment.
+4. Commit the pictures and the page, and bring them to `main` on GitHub. The workflow below publishes what is there, not what is on your Mac.
 
 **Publish.** `.github/workflows/publish-website.yml` publishes `website/` and nothing else. It starts only by hand, never after a push. GitHub's free plan needs a public repository for this.
 
-1. Once: on GitHub, open Settings > Pages and set Source to "GitHub Actions". Do not choose "Deploy from a branch", because that can publish `docs/`.
+1. Do this once. On GitHub, open Settings > Pages and set Source to "GitHub Actions". Do not choose "Deploy from a branch", because that can publish `docs/`.
 2. Open Actions > Publish website, click "Run workflow" and choose `main`. GitHub shows the workflow there once it is on `main`.
 3. After each release, run it again, so the download button names the new version.
 

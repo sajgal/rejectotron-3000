@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "website"
 WORKFLOW = ROOT / ".github" / "workflows" / "publish-website.yml"
 DOWNLOAD = "https://github.com/sajgal/rejectotron-3000/releases/latest/download/Rejectotron-3000.dmg"
-# Section 13 of the spec, issue 27.
+# The words are from section 13 of the spec, issue 27.
 NOTICE = ("Rejectotron 3000 works with DaVinci Resolve Studio. It is an independent app, not affiliated with or endorsed by "
           "Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design.")
 
@@ -102,7 +102,10 @@ class PublishingTest(unittest.TestCase):
         self.assertEqual(re.findall(r"^on:(.*(?:\n[ \t]+.*)*)", self.workflow, re.MULTILINE), [" workflow_dispatch"])
 
     def test_it_publishes_only_the_folder_of_the_website(self):
-        self.assertEqual(self.workflow.count("actions/upload-pages-artifact@"), 1)
+        # Another step could add files to the folder or publish another one.
+        self.assertEqual(re.findall(r"\buses:\s*(.*)@", self.workflow),
+                         ["actions/checkout", "actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages"])
+        self.assertNotRegex(self.workflow, r"\brun:")
         self.assertEqual(re.findall(r"\bpath:\s*(.*)", self.workflow), ["website"])
 
 
