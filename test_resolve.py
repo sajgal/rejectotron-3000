@@ -48,6 +48,44 @@ def expect(what, actual, expected):
         raise AssertionError("%s\n  expected: %r\n  got:      %r" % (what, expected, actual))
 
 
+def create_as_page(timeline, page=None):
+    """Create a clean timeline the way the page does, from the answer to an earlier session request or a new one."""
+    page = page or select_tool.session(timeline.GetUniqueId())
+    return select_tool.create({"timeline": page["timeline"], "clips": page["clips"], "others": page["others"]})
+
+
+def reject_first_clip(timeline):
+    clip = ops.judged_items(timeline)[0].GetUniqueId()
+    select_tool.decide({"timeline": timeline.GetUniqueId(), "clip": clip, "value": "no"})
+
+
+class Cut(BaseException):
+    """Python stops here. The code catches only Exception, so it cleans up as little as after a real stop."""
+
+
+def cut_off_creation(timeline):
+    """Stop a creation before the gaps are closed, and return the unfinished timeline that it leaves."""
+
+    def stop(clean):
+        raise Cut()
+
+    before = {t.GetUniqueId() for t in ops.all_timelines(ops.get_project())}
+    close_gaps, ops.close_gaps = ops.close_gaps, stop
+    try:
+        create_as_page(timeline)
+    except Cut:
+        pass
+    finally:
+        ops.close_gaps = close_gaps
+    [left] = [t for t in ops.all_timelines(ops.get_project()) if t.GetUniqueId() not in before]
+    return left
+
+
+def saved_ids():
+    """The saved IDs of unfinished timelines."""
+    return list(select_tool.load_unfinished())
+
+
 # --- Checks ---------------------------------------------------------------
 
 
@@ -129,7 +167,7 @@ def creates_clean_timeline(bench):
             select_tool.decide({"timeline": original.GetUniqueId(), "clip": clip["id"], "value": answer})
 
     started = time.monotonic()
-    result = select_tool.create({"timeline": original.GetUniqueId()})
+    result = create_as_page(original)
     bench.say("Creating the clean timeline took %.1f seconds: 7 clips, 3 rejected." % (time.monotonic() - started))
 
     expect("Name", result["name"], original.GetName() + " v1")
@@ -156,16 +194,153 @@ def creates_clean_timeline(bench):
     expect("Decisions that carry over", page["decisions"], {ids[0]: "yes", ids[2]: "yes"})
     newer = select_tool.session(original.GetUniqueId())["newer"]
     expect("Newer version of the original", newer and newer["id"], result["timeline"])
+    expect("Saved IDs of unfinished timelines", saved_ids(), [])
     expect("The original timeline", bench.snapshot(original), before)
+
+
+@check("Names an unfinished timeline and keeps it out of the version numbers")
+def names_unfinished_timelines(bench):
+    original = bench.example()
+    name = original.GetName()
+    reject_first_clip(original)
+    first, second = cut_off_creation(original), cut_off_creation(original)
+    expect("Name of the first", first.GetName(), name + " v1 (unfinished)")
+    expect("Name of the second", second.GetName(), name + " v1 (unfinished 2)")
+    page = select_tool.session(original.GetUniqueId())
+    expect("Next version", page["next"], name + " v1")
+    expect("Newer version", page["newer"], None)
+    result = create_as_page(original)
+    expect("Name of the finished one", result["name"], name + " v1")
+    expect("Saved IDs", saved_ids(), [first.GetUniqueId(), second.GetUniqueId()])
+
+
+@check("Asks about an unfinished timeline, then deletes it")
+def deletes_unfinished_timeline(bench):
+    original = bench.example()
+    bench.timeline("other", [])  # Resolve may open this one after the deletion, but the original should be open.
+    reject_first_clip(original)
+    before = bench.snapshot(original)
+    left = cut_off_creation(original)
+    left_id = left.GetUniqueId()
+    expect("Open timeline after the stop", bench.project.GetCurrentTimeline().GetUniqueId(), left_id)
+    page = select_tool.session(None)
+    expect("Unfinished timelines", page["unfinished"], [{"id": left_id, "name": left.GetName()}])
+
+    select_tool.answer_unfinished({"timeline": left_id, "answer": "delete"})
+    expect("The unfinished timeline", bench.project.GetTimelineFromUniqueId(left_id), None)
+    expect("Open timeline after the deletion", bench.project.GetCurrentTimeline().GetUniqueId(), original.GetUniqueId())
+    expect("Unfinished timelines after the deletion", select_tool.session(None)["unfinished"], [])
+    expect("Saved IDs", saved_ids(), [])
+    expect("The original timeline", bench.snapshot(original), before)
+
+
+@check("Keeps an unfinished timeline and never asks about it again")
+def keeps_unfinished_timeline(bench):
+    original = bench.example()
+    reject_first_clip(original)
+    left_id = cut_off_creation(original).GetUniqueId()
+    select_tool.answer_unfinished({"timeline": left_id, "answer": "keep"})
+    expect("Unfinished timelines", select_tool.session(None)["unfinished"], [])
+    expect("Saved IDs", saved_ids(), [])
+    expect("Clips on the kept timeline", len(ops.judged_items(ops.get_timeline(bench.project, left_id))), 6)
+    refuses_to_delete(bench, "a kept timeline", left_id)
+
+
+def refuses_to_delete(bench, what, timeline_id):
+    try:
+        select_tool.answer_unfinished({"timeline": timeline_id, "answer": "delete"})
+    except ops.ResolveError:
+        pass
+    else:
+        raise AssertionError("Deleted %s" % what)
+    expect("Still in the project: %s" % what, bool(bench.project.GetTimelineFromUniqueId(timeline_id)), True)
+
+
+@check("Never offers to delete any other timeline")
+def protects_other_timelines(bench):
+    original = bench.example()
+    reject_first_clip(original)
+    left = cut_off_creation(original)
+    left_id, name = left.GetUniqueId(), left.GetName()
+    alike = bench.timeline("alike (unfinished)", [])
+    refuses_to_delete(bench, "the original", original.GetUniqueId())
+    refuses_to_delete(bench, "a timeline with such a name and no saved ID", alike.GetUniqueId())
+
+    saved = select_tool.load_unfinished()
+    select_tool.save_unfinished({left_id: dict(saved[left_id], project="another project")})
+    expect("Unfinished timelines of another project", select_tool.session(None)["unfinished"], [])
+    refuses_to_delete(bench, "an unfinished timeline of another project", left_id)
+    select_tool.save_unfinished(saved)
+
+    # Python may stop after the timeline got its final name and before the ID is removed.
+    left.SetName(PREFIX + " finished v1")
+    expect("Unfinished timelines with another name", select_tool.session(None)["unfinished"], [])
+    refuses_to_delete(bench, "a timeline with a finished name", left_id)
+    left.SetName(name)
+    expect("Unfinished timelines at the end", [t["id"] for t in select_tool.session(None)["unfinished"]], [left_id])
+
+
+@check("Deletes the new timeline if it differs from the original")
+def deletes_a_wrong_timeline(bench):
+    original = bench.example()
+    reject_first_clip(original)
+    before = [t.GetUniqueId() for t in ops.all_timelines(bench.project)]
+    close_gaps = ops.close_gaps
+
+    def close_gaps_badly(clean):
+        close_gaps(clean)
+        ops.judged_items(clean)[0].SetClipColor("Pink")
+
+    ops.close_gaps = close_gaps_badly
+    try:
+        create_as_page(original)
+    except ops.ResolveError as error:
+        expect("Error", str(error), "The new timeline did not match your clips, so it was deleted.")
+    else:
+        raise AssertionError("A timeline with a wrong clip was accepted")
+    finally:
+        ops.close_gaps = close_gaps
+    expect("Timelines", [t.GetUniqueId() for t in ops.all_timelines(bench.project)], before)
+    expect("Saved IDs", saved_ids(), [])
+
+
+@check("Creates nothing if the timeline changed since the page showed it")
+def notices_a_changed_timeline(bench):
+    original = bench.example()
+    reject_first_clip(original)
+    items = ops.judged_items(original)
+    music = original.GetItemListInTrack("audio", 2)
+    original.SetTrackLock("audio", 2, False)
+    changes = [
+        ("a clip got a new speed", lambda: items[6].SetSpeed({"Percentage": 200.0})),
+        ("a clip was moved", lambda: original.MoveItems([items[5]], {"startFrame": items[5].GetStart() + 96}, False)),
+        ("a clip was deleted", lambda: original.DeleteClips(ops.with_audio([items[1]]), False)),
+        ("the music was deleted", lambda: original.DeleteClips(music, False)),
+    ]
+    for what, change in changes:
+        page = select_tool.session(original.GetUniqueId())
+        ops.open_timeline(bench.project, original)
+        if not change():
+            raise Stop("Resolve could not change the test timeline: %s" % what)
+        count = bench.project.GetTimelineCount()
+        expect("Answer after %s" % what, create_as_page(original, page), {"changed": True})
+        expect("Timelines after %s" % what, bench.project.GetTimelineCount(), count)
+        expect("Saved IDs", saved_ids(), [])
+    page = select_tool.session(original.GetUniqueId())
+    expect("Clips and other items now", (len(page["clips"]), page["others"]), (6, 1))
+    expect("Clips kept with the new list", create_as_page(original, page)["kept"], 5)
 
 
 def times_a_long_timeline(bench, count):
     """This is not a normal check, because it is slow. The option --clips runs it."""
     original = bench.timeline("long", [dict(at=n * 24, start=n % 90, frames=24) for n in range(count)])
-    rejected = {i.GetUniqueId() for i in ops.judged_items(original)[::3]}
+    rejected = [i.GetUniqueId() for i in ops.judged_items(original)[::3]]
+    for clip in rejected:
+        select_tool.decide({"timeline": original.GetUniqueId(), "clip": clip, "value": "no"})
     before = bench.snapshot(original)
+    page = select_tool.session(original.GetUniqueId())
     started = time.monotonic()
-    clean, kept = ops.create_clean_timeline(bench.project, original, rejected)
+    clean = ops.get_timeline(bench.project, create_as_page(original, page)["timeline"])
     took = time.monotonic() - started
     bench.say("Creating the clean timeline took %.1f seconds: %d clips, %d rejected." % (took, count, len(rejected)))
     expect("Clips on the clean timeline", len(ops.judged_items(clean)), count - len(rejected))
@@ -545,6 +720,7 @@ def run_checks(bench, selected):
     for title, function in selected:
         try:
             bench.empty()
+            select_tool.save_unfinished({})
             bench.import_media()
             function(bench)
         except Stop:

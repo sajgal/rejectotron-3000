@@ -22,8 +22,23 @@ These facts are missing from Blackmagic's documentation or differ from it. They 
 - A project keeps its open timeline when you switch away and back.
 - `GetProjectLastModifiedTime` returned `None`. `GetProjectAttributesInCurrentFolder` has the date.
 
+## When Resolve stops
+
+This was tested with a creation from 500 clips.
+
+- If Resolve quits or crashes during a call, the call ends with a `TypeError` that says `'NoneType' object is not callable`. It did not hang. Every later call on an old object fails the same way.
+- After that, `scriptapp("Resolve")` returns `None` at once until Resolve runs again.
+- A quit through AppleScript was not held up by a running script, although `osascript` printed "User cancelled".
+- With Live Save on, a new timeline was still there after a quit and after a force quit, with the same ID.
+- A force quit lost the last changes. The rejected clips that were deleted about 0.1 seconds earlier were back.
+- After a restart, Resolve opened a new "Untitled Project" and not the last project.
+
 ## Media and timelines
 
+- `DuplicateTimeline` gives `None` and `SetName` gives `False` if another timeline has that name. `SetName` keeps the ID.
+- `DuplicateTimeline` opens the new timeline.
+- `DeleteTimelines` can delete the open timeline. Resolve then opens another one, not always the one that was open before.
+- `DeleteClips` with only the video item leaves its linked audio on the timeline.
 - `ImportMedia` returned `None` for `[{"FilePath": path}]`. A list of paths works.
 - `SetSpeed` with 200 percent halves the length of a clip that was just placed on the timeline.
 - Appending a clip over another one replaces the part that it covers.

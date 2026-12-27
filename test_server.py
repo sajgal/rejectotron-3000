@@ -18,22 +18,34 @@ ROOT = Path(__file__).resolve().parent
 SECRET = "5e" * 32
 TIMELINE = "11111111-aaaa-bbbb-cccc-222222222222"
 
+# A stand-in for Resolve. It has an empty original timeline and takes a second to create a clean one.
 SLOW_RESOLVE = """
-class Made:
+class Timeline:
     GetUniqueId = lambda self: "clean-1"
     GetName = lambda self: "Cut v1"
 
+class Project:
+    GetUniqueId = lambda self: "project-1"
+
 def get_project():
-    return None
+    return Project()
 
 def get_timeline(project, timeline_id):
-    return None
+    return Timeline()
 
-def create_clean_timeline(project, original, rejected):
+def judged_items(timeline):
+    return []
+
+def other_items_count(timeline):
+    return 0
+
+def create_clean_timeline(project, original, rejected, remember, forget):
     import pathlib, time
+    remember("clean-1")
     (pathlib.Path(__file__).parent.parent / "started").touch()
     time.sleep(1)
-    return Made(), {"c1": "n1"}
+    forget("clean-1")
+    return Timeline(), {"c1": "n1"}
 """
 
 
@@ -164,13 +176,13 @@ class AppTest(ServerTest):
         process.stdin.close()
         self.assertEqual(process.wait(timeout=5), 0)
 
-    def test_python_finishes_a_clean_timeline_before_it_exits(self):
-        # A stand-in for Resolve that takes a second to create the timeline.
+    def start_creation(self):
+        """An app that is in the middle of a creation."""
         with (self.code / "resolve_ops.py").open("a") as code:
             code.write(SLOW_RESOLVE)
         process = self.ready_app()
         (self.data / (TIMELINE + ".json")).write_text('{"decisions": {"c1": "yes", "c2": "no"}}')
-        body = json.dumps({"timeline": TIMELINE})
+        body = json.dumps({"timeline": TIMELINE, "clips": [], "others": 0})
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("POST", "/api/create", body, {"Host": "localhost:%d" % self.port, "Cookie": self.cookie, "X-Select-Tool": "1"})
         self.addCleanup(connection.close)
@@ -179,9 +191,39 @@ class AppTest(ServerTest):
         while not started.exists():
             self.assertLess(time.monotonic(), deadline, "The creation did not start")
             time.sleep(0.02)
+        return process
+
+    def unfinished(self):
+        return json.loads((self.data / "unfinished timelines.json").read_text())
+
+    def test_python_finishes_a_clean_timeline_before_it_exits(self):
+        process = self.start_creation()
         process.stdin.close()
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertEqual(json.loads((self.data / "clean-1.json").read_text()), {"decisions": {"n1": "yes"}})
+        self.assertEqual(self.unfinished(), {})
+
+    def test_ids_of_an_unfinished_timeline_are_left_if_python_stops(self):
+        process = self.start_creation()
+        process.kill()
+        process.wait()
+        self.assertEqual(self.unfinished(), {"clean-1": {"project": "project-1", "original": TIMELINE}})
+        self.ready_app()
+        answer = {"timeline": "clean-1", "answer": "keep"}
+        self.assertEqual(self.ask("/api/unfinished", answer, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+        self.assertEqual(self.unfinished(), {})
+
+    def test_new_app_leaves_a_timeline_alone_that_the_old_one_still_creates(self):
+        old = self.start_creation()
+        self.ready_app()
+        for answer in ("delete", "keep"):
+            body = {"timeline": "clean-1", "answer": answer}
+            status, error = self.ask("/api/unfinished", body, Cookie=self.cookie, X_Select_Tool="1")
+            self.assertEqual(status, 409)
+            self.assertIn(b"still being created", error)
+        old.stdin.close()
+        self.assertEqual(old.wait(timeout=10), 0)
+        self.assertEqual(self.unfinished(), {})
 
 
 class TerminalTest(ServerTest):

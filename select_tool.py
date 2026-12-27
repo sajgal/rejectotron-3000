@@ -4,6 +4,8 @@
 Run: python3 select_tool.py
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -48,10 +50,72 @@ def load_state(timeline_id):
 
 
 def save_state(timeline_id, state):
-    path = state_path(timeline_id)
+    write_json(state_path(timeline_id), state)
+
+
+def write_json(path, content):
+    """Replace the file at once, so a stop never leaves half of it."""
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(state, indent=1))
+    temp.write_text(json.dumps(content, indent=1))
     temp.replace(path)
+
+
+# --- Unfinished timelines -------------------------------------------------
+
+
+def unfinished_path():
+    return DATA / "unfinished timelines.json"  # The spaces keep it apart from the file of any timeline ID.
+
+
+def load_unfinished():
+    """Timeline ID -> the IDs of its project and its original.
+
+    A timeline that is missing from its project stays here, because an undo in Resolve can bring it back.
+    """
+    path = unfinished_path()
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def save_unfinished(unfinished):
+    write_json(unfinished_path(), unfinished)
+
+
+def remember_unfinished(timeline_id, project_id, original_id):
+    save_unfinished({**load_unfinished(), timeline_id: {"project": project_id, "original": original_id}})
+
+
+def forget_unfinished(timeline_id):
+    save_unfinished({key: value for key, value in load_unfinished().items() if key != timeline_id})
+
+
+class StillCreating(ops.ResolveError):
+    pass
+
+
+@contextlib.contextmanager
+def only_creation():
+    """Fail if another process with the same data folder is creating a clean timeline.
+
+    After a crash of the app, the old Python finishes its timeline while a new one may already run.
+    macOS releases the lock however the process ends.
+    """
+    with (DATA / "creation.lock").open("w") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StillCreating("Another clean timeline is still being created. Try again when it is finished.")
+        yield
+
+
+def left_behind(project):
+    """The unfinished timelines with a saved ID in this project.
+
+    One with another name is left out: the user renamed it, or Python stopped just after it was finished.
+    """
+    project_id = project.GetUniqueId()
+    saved = [key for key, value in load_unfinished().items() if value["project"] == project_id]
+    found = [project.GetTimelineFromUniqueId(timeline_id) for timeline_id in saved]
+    return [t for t in found if t and ops.has_unfinished_name(t)]
 
 
 # --- Previews -------------------------------------------------------------
@@ -156,6 +220,26 @@ class Previews:
 # --- Requests from the page -----------------------------------------------
 
 
+def read_clips(timeline):
+    """What the page shows of the timeline and sends back when the user confirms."""
+    found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
+    clips.update({c["id"]: c for c in found})
+    return {
+        "clips": [{k: c[k] for k in ("id", "name", "start", "seconds", "speed", "source")} for c in found],
+        "others": ops.other_items_count(timeline),
+    }
+
+
+def unfinished_to_ask_about(project):
+    if not load_unfinished():
+        return []
+    try:
+        with only_creation():
+            return [{"id": t.GetUniqueId(), "name": t.GetName()} for t in left_behind(project)]
+    except StillCreating:
+        return []
+
+
 def session(timeline_id):
     with ops.LOCK:
         project = ops.get_project()
@@ -163,19 +247,18 @@ def session(timeline_id):
         if not timeline:
             raise ops.ResolveError("Open a timeline in Resolve first.")
         timeline_id = timeline.GetUniqueId()
-        found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
-        clips.update({c["id"]: c for c in found})
-        state = load_state(timeline_id)
+        shown = read_clips(timeline)
+        decisions = load_state(timeline_id)["decisions"]
         newer = ops.newer_timeline(project, timeline)
         return {
             "project": project.GetName(),
             "timeline": timeline_id,
             "timelines": [{"id": t.GetUniqueId(), "name": t.GetName()} for t in ops.all_timelines(project)],
-            "clips": [{k: c[k] for k in ("id", "name", "start", "seconds", "speed")} for c in found],
-            "decisions": {c["id"]: state["decisions"][c["id"]] for c in found if c["id"] in state["decisions"]},
+            **shown,
+            "decisions": {c["id"]: decisions[c["id"]] for c in shown["clips"] if c["id"] in decisions},
             "next": ops.next_version_name(project, timeline.GetName()),
             "newer": newer and {"id": newer.GetUniqueId(), "name": newer.GetName()},
-            "others": ops.other_items_count(timeline),
+            "unfinished": unfinished_to_ask_about(project),
         }
 
 
@@ -193,16 +276,40 @@ def decide(body):
 
 
 def create(body):
-    with MUST_FINISH, ops.LOCK:
+    with MUST_FINISH, ops.LOCK, only_creation():
         project = ops.get_project()
         original = ops.get_timeline(project, body["timeline"])
+        if read_clips(original) != {"clips": body["clips"], "others": body["others"]}:
+            return {"changed": True}
+        project_id = project.GetUniqueId()
         decisions = load_state(body["timeline"])["decisions"]
         rejected = {clip for clip, value in decisions.items() if value == "no"}
-        clean, new_ids = ops.create_clean_timeline(project, original, rejected)
+        clean, new_ids = ops.create_clean_timeline(
+            project,
+            original,
+            rejected,
+            remember=lambda clean_id: remember_unfinished(clean_id, project_id, body["timeline"]),
+            forget=forget_unfinished,
+        )
         # Yes answers carry over, so only the skipped clips are still undecided.
         carried = {new: "yes" for old, new in new_ids.items() if decisions.get(old) == "yes"}
         save_state(clean.GetUniqueId(), {"decisions": carried})
         return {"timeline": clean.GetUniqueId(), "name": clean.GetName(), "kept": len(new_ids)}
+
+
+def answer_unfinished(body):
+    """The answer to whether an unfinished timeline should be deleted. After "keep", nobody asks about it again."""
+    if body["answer"] not in ("delete", "keep"):
+        raise ValueError("bad answer")
+    with MUST_FINISH, ops.LOCK, only_creation():
+        if body["answer"] == "delete":
+            project = ops.get_project()
+            found = [t for t in left_behind(project) if t.GetUniqueId() == body["timeline"]]
+            if not found:
+                raise ops.ResolveError("That unfinished timeline is not in the project that is open in Resolve, so nothing was deleted.")
+            ops.delete_unfinished(project, found[0], load_unfinished()[body["timeline"]]["original"])
+        forget_unfinished(body["timeline"])
+    return {}
 
 
 def strip(timeline_id, clip_id):
@@ -289,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.headers.get("X-Select-Tool") != "1":
             return self.forbid()
-        action = {"/api/decision": decide, "/api/create": create}.get(self.path)
+        action = {"/api/decision": decide, "/api/create": create, "/api/unfinished": answer_unfinished}.get(self.path)
         if not action:
             return self.reply({"error": "Not found"}, status=404)
         self.reply(action(json.loads(body)))

@@ -175,7 +175,6 @@ const blank = cell => cell.removeAttribute('style');
 function refresh() {
   const yes = count('yes'), no = count('no'), left = data.clips.length - yes - no;
   $('#counts').innerHTML = `<b class="y">${yes}</b> yes, <b class="n">${no}</b> no, <b>${left}</b> undecided`;
-  $('#create').textContent = 'Create clean timeline';
   $('#create').disabled = busy || !no;
   $('#create').title = no ? '' : 'Reject at least one clip first';
   [...$('#bar').children].forEach((e, n) => { e.className = (decision(data.clips[n]) || '') + (n === now ? ' now' : ''); });
@@ -291,43 +290,74 @@ function setView(next) {
   $('#grid').children[now]?.scrollIntoView({ block: 'center' });
 }
 
-function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel') {
+// Dialogs open one after another, in the order of the calls.
+let dialogs = [];
+function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel', refuse) {
+  dialogs.push({ title, lines, confirm, yes, no, refuse });
+  nextDialog();
+}
+function nextDialog() {
   const d = $('#dialog');
+  if (d.open || !dialogs.length) return;
+  const { title, lines, confirm, yes, no, refuse } = dialogs.shift();
   d.querySelector('h2').textContent = title;
   d.querySelector('div').replaceChildren(...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
   $('#go').hidden = !confirm;
   $('#go').textContent = yes;
   $('#cancel').textContent = confirm ? no : 'Close';
   $('#go').onclick = () => { d.close(); confirm(); };
-  if (!d.open) d.showModal();
+  $('#cancel').onclick = () => { d.close(); refuse?.(); };
+  d.showModal();
 }
 
-function askCreate() {
+function askCreate(changed) {
   const yes = count('yes'), no = count('no'), skipped = data.clips.length - yes - no;
   const name = $('#timeline').selectedOptions[0].textContent, clips = n => n === 1 ? '1 clip' : n + ' clips';
-  if (!no || busy) return;
+  if (busy) return;
+  if (!no) {
+    if (changed) tell('The timeline changed in Resolve', ['It has no rejected clips now, so there is nothing to leave out.']);
+    return;
+  }
   const lines = [`It keeps ${clips(yes + skipped)} (${yes} yes, ${skipped} skipped) and leaves out ${no} rejected. "${name}" does not change.`];
+  if (changed) lines.unshift('The timeline changed in Resolve, so nothing was created yet. These are the new numbers.');
   if (data.others) lines.push(`${data.others === 1 ? '1 other item' : data.others + ' other items'}, such as music, voice-over or titles, will also be left out.`);
   lines.push('Don\'t edit in Resolve until this finishes.');
   tell(`Create "${data.next}"?`, lines, runCreate);
 }
 
 async function runCreate() {
-  busy = true; loadToken++; $('#video').pause(); refresh();
+  busy = true; dialogs = []; loadToken++; $('#video').pause(); refresh();
   $('#create').textContent = 'Creating timeline';
-  let title, lines, timeline = data.timeline;
+  let timeline = data.timeline, report;
   try {
-    const r = await api('/api/create', { timeline });
-    timeline = r.timeline;
-    title = `"${r.name}" is ready`;
-    lines = [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`];
-  } catch (error) { title = 'The timeline was not created'; lines = [error.message]; }
+    const r = await api('/api/create', { timeline, clips: data.clips, others: data.others });
+    if (r.changed) report = loaded => { if (loaded) askCreate(true); };
+    else {
+      timeline = r.timeline;
+      report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
+    }
+  } catch (error) { report = () => tell('The timeline was not created', [error.message]); }
   busy = false;
-  await load(timeline);
-  tell(title, lines);
+  $('#create').textContent = 'Create clean timeline';
+  await load(timeline, report);
 }
 
-function warnIfOlder() {
+function askAboutUnfinished({ id, name }) {
+  const answer = value => api('/api/unfinished', { timeline: id, answer: value });
+  const remove = async () => {
+    busy = true; dialogs = []; refresh();
+    let report;
+    try { await answer('delete'); }
+    catch (error) { report = () => tell('The unfinished timeline was not deleted', [error.message]); }
+    busy = false;
+    await load(!report && data.timeline === id ? null : data.timeline, report);
+  };
+  const keep = () => answer('keep').catch(error => tell('Your answer was not saved', [error.message]));
+  tell(`Delete "${name}"?`, ['This clean timeline was never finished. It may still hold rejected clips.', 'Your original timeline did not change.'],
+    remove, 'Delete it', 'Keep it', keep);
+}
+
+function warnIfOlder(ask) {
   const newer = data.newer;
   $('#older').hidden = !newer;
   if (!newer) return;
@@ -335,12 +365,14 @@ function warnIfOlder() {
   $('#older span').textContent = `You are editing an older version. "${newer.name}" is the newest.`;
   $('#older button').textContent = `Open "${newer.name}"`;
   $('#older button').onclick = () => { if (!busy) openNewer(); };
-  tell('There is a newer timeline', [`"${name}" is an older version. The newest is "${newer.name}".`,
+  if (ask) tell('There is a newer timeline', [`"${name}" is an older version. The newest is "${newer.name}".`,
     `Answers you give here are saved for "${name}" only.`], openNewer, `Open "${newer.name}"`, 'Edit older version');
 }
 
-async function load(timeline) {
+// The report is called once the timeline is read or could not be read, and may open a dialog.
+async function load(timeline, report) {
   loadToken++;
+  dialogs = [];
   queue.forEach(job => job.reject(new Error('Timeline changed')));
   queue = [];
   $('#video').pause();
@@ -348,14 +380,16 @@ async function load(timeline) {
   $('#message').hidden = false;
   $('#message').textContent = 'Reading the timeline from Resolve…';
   try { data = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
-  catch (error) { $('#message').textContent = error.message; return; }
+  catch (error) { $('#message').textContent = error.message; report?.(false); return; }
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
   const first = data.clips.findIndex(c => !decision(c));
   now = Math.max(0, first);
   refresh();
-  warnIfOlder();
+  report?.(true);
+  data.unfinished.forEach(askAboutUnfinished);
+  warnIfOlder(!report);
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
   setView(first < 0 ? 'grid' : 'review');
@@ -364,8 +398,8 @@ async function load(timeline) {
 $('#strip').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'cell' })));
 $('#timeline').onchange = e => { e.target.blur(); load(e.target.value); };
 $('#toggle').onclick = () => setView(view === 'grid' ? 'review' : 'grid');
-$('#create').onclick = askCreate;
-$('#cancel').onclick = () => $('#dialog').close();
+$('#create').onclick = () => askCreate();
+$('#dialog').onclose = nextDialog;
 $('#yes').onclick = () => decide('yes');
 $('#no').onclick = () => decide('no');
 $('#back').onclick = () => show(now - 1);

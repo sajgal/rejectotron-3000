@@ -21,6 +21,7 @@ REQUIRED_FUNCTIONS = {
         "GetTimelineByIndex",
         "GetTimelineCount",
         "GetTimelineFromUniqueId",
+        "GetUniqueId",
         "SetCurrentTimeline",
     ],
     "MediaPool": ["DeleteTimelines"],
@@ -36,6 +37,7 @@ REQUIRED_FUNCTIONS = {
         "GetTrackCount",
         "GetUniqueId",
         "MoveItems",
+        "SetName",
         "SetTrackLock",
     ],
     "TimelineItem": [
@@ -257,14 +259,39 @@ def next_version_name(project, name):
     return "%s v%d" % (split_version(name)[0], newest_version(project, name)[0] + 1)
 
 
-def create_clean_timeline(project, original, rejected_ids):
+def unfinished_name(project, name):
+    """'Cut v2 (unfinished)', or 'Cut v2 (unfinished 2)' and so on if that is taken."""
+    taken = {t.GetName() for t in all_timelines(project)}
+    new, number = "%s (unfinished)" % name, 2
+    while new in taken:
+        new, number = "%s (unfinished %d)" % (name, number), number + 1
+    return new
+
+
+def has_unfinished_name(timeline):
+    return bool(re.search(r" \(unfinished( \d+)?\)$", timeline.GetName()))
+
+
+def delete_unfinished(project, timeline, original_id):
+    """Delete it. If it is open, open its original first, because Resolve would open any other timeline."""
+    current = project.GetCurrentTimeline()
+    if current and current.GetUniqueId() == timeline.GetUniqueId():
+        original = project.GetTimelineFromUniqueId(original_id)
+        if original:
+            open_timeline(project, original)
+    if not project.GetMediaPool().DeleteTimelines([timeline]):
+        raise ResolveError("Resolve could not delete the unfinished timeline.")
+
+
+def create_clean_timeline(project, original, rejected_ids, remember, forget):
     """Duplicate the original and delete the rejected clips and everything that is not judged.
 
     No clip is re-created this way, so grades, effects, speed and audio stay exact. The original is only read.
+    Calls remember with the ID of the new timeline once it exists, and forget once it is finished or deleted.
     Returns the new timeline and a dict of original clip id -> new clip id.
     """
     user_timeline = project.GetCurrentTimeline()
-    clean = None
+    clean = clean_id = None
     try:
         before = fingerprints(project, original)
         kept = [clip_id for clip_id in before if clip_id not in rejected_ids]
@@ -273,9 +300,12 @@ def create_clean_timeline(project, original, rejected_ids):
         if not kept:
             raise ResolveError("Every clip is marked no, so the new timeline would be empty.")
 
-        clean = original.DuplicateTimeline(next_version_name(project, original.GetName()))
+        final_name = next_version_name(project, original.GetName())
+        clean = original.DuplicateTimeline(unfinished_name(project, final_name))
         if not clean:
             raise ResolveError("Resolve could not duplicate the timeline.")
+        clean_id = clean.GetUniqueId()
+        remember(clean_id)
         # Resolve deletes only from the timeline that is open, and not from locked tracks.
         open_timeline(project, clean)
         for kind in ("video", "audio", "subtitle"):
@@ -302,9 +332,18 @@ def create_clean_timeline(project, original, rejected_ids):
         after = fingerprints(project, clean)
         if list(after) != [copy_ids[old] for old in kept] or list(after.values()) != [before[old] for old in kept]:
             raise ResolveError("The new timeline did not match your clips, so it was deleted.")
+        if not clean.SetName(final_name):
+            raise ResolveError("Resolve could not name the new timeline '%s', so it was deleted." % final_name)
+        forget(clean_id)
         return clean, {old: copy_ids[old] for old in kept}
-    except Exception:
-        project.SetCurrentTimeline(user_timeline)
-        if clean:
-            project.GetMediaPool().DeleteTimelines([clean])
+    except Exception as error:
+        try:
+            project.SetCurrentTimeline(user_timeline)
+            deleted = clean and project.GetMediaPool().DeleteTimelines([clean])
+        except TypeError:  # Every call to a Resolve that has quit fails with this.
+            raise ResolveError("Resolve closed before the clean timeline was finished. Your original timeline did not change.") from error
+        if deleted:
+            forget(clean_id)
+        elif clean:
+            raise ResolveError("Something went wrong, and Resolve could not delete the unfinished timeline.") from error
         raise
