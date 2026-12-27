@@ -8,6 +8,7 @@ The first run downloads Sparkle. The updates are signed with a key made for the 
 """
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,6 +23,7 @@ NOTICE = ("Rejectotron 3000 works with DaVinci Resolve Studio. It is an independ
 
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 PUBLIC_KEY_FILE = Path("mac") / "update-public-key.txt"
+ARCHIVE = Path("build") / "sparkle" / ("Sparkle-%s.tar.xz" % re.search(r"^version=(.+)$", (ROOT / "mac" / "get-sparkle.sh").read_text(), re.MULTILINE)[1])
 OFFLINE = {**os.environ, "https_proxy": "http://127.0.0.1:9"}  # Nothing listens there, so every download fails.
 
 
@@ -38,11 +40,11 @@ def copy_code(folder):
     for name in ("select_tool.py", "resolve_ops.py", "index.html"):
         shutil.copy(ROOT / name, folder)
     (folder / PUBLIC_KEY_FILE).unlink(missing_ok=True)
-    kept = ROOT / "build" / "sparkle"
-    if not list(kept.glob("*.tar.xz")):
+    if not (ROOT / ARCHIVE).exists():
         with tempfile.TemporaryDirectory() as unpacked:
             get_sparkle(unpacked)
-    shutil.copytree(kept, folder / "build" / "sparkle", ignore=shutil.ignore_patterns("download.*"))
+    (folder / ARCHIVE).parent.mkdir(parents=True)
+    shutil.copy(ROOT / ARCHIVE, folder / ARCHIVE)
 
 
 def make_key(folder):
@@ -144,7 +146,7 @@ class DiskImageTest(unittest.TestCase):
 
 
 class StoppedBuildTest(unittest.TestCase):
-    """A build that cannot end well says why, and keeps the last one."""
+    """A build that stops at the start says why, and keeps the last one."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -177,7 +179,7 @@ class StoppedBuildTest(unittest.TestCase):
         self.assertEqual([], list((self.folder / "build" / "sparkle").iterdir()))
 
     def test_another_archive_of_sparkle_is_not_unpacked(self):
-        archive, = (self.folder / "build" / "sparkle").iterdir()
+        archive = self.folder / ARCHIVE
         archive.write_bytes(archive.read_bytes() + b"x")
         self.assert_stops("wrong checksum", env=OFFLINE)
         self.assertFalse(archive.exists())

@@ -3,7 +3,7 @@
 
 Run: python3 test_update.py
 
-You see no window: a small program clicks Install in place of the user. The app itself never starts. It needs no Resolve, but
+You see no window. A small program clicks Install in place of the user. The app itself never starts. It needs no Resolve, but
 what test_build.py needs. The key is made for the test, and the app has a bundle identifier of its own.
 """
 import functools
@@ -80,7 +80,6 @@ class UpdateTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.addCleanup(self.forget_app)
         self.folder = Path(folder.name)
         self.key = test_build.make_key(self.folder / "key")
         self.sparkle = test_build.get_sparkle(self.folder / "sparkle")
@@ -88,7 +87,10 @@ class UpdateTest(unittest.TestCase):
         (self.folder / "code").mkdir()
         test_build.copy_code(self.folder / "code")
         script = self.folder / "code" / "mac" / "build.sh"
-        script.write_text(script.read_text().replace("local.rejectotron.dev", IDENTIFIER))
+        changed = script.read_text().replace("local.rejectotron.dev", IDENTIFIER)
+        self.assertIn(IDENTIFIER, changed)  # Otherwise this would use and delete what Sparkle keeps for the real test build.
+        script.write_text(changed)
+        self.addCleanup(self.forget_app)
         server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(QuietHandler, directory=str(self.site)))
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()

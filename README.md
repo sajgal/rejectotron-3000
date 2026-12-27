@@ -30,7 +30,7 @@ The app makes its previews with a small Swift program, `mac/preview/main.swift`,
 
 The app looks for a new version once a day. You can turn that off with "Check for Updates Automatically" in the app menu, or look at once with "Check for Updates". Nothing installs until you click Install. Your decisions stay, because they are outside the app. macOS asks for access to your drives again after an update.
 
-If a clean timeline is being created when you click "Install and Relaunch", the app finishes it first, says "Finishing your clean timeline", and then installs the update. If the creation fails, the app shows the error and stays open. The update then installs when you quit, and the app opens again.
+If a clean timeline is being created when you click "Install and Relaunch", the app finishes it first, says "Finishing your clean timeline", and then installs the update. If the creation fails, the app shows the error and stays open. The update then installs when you quit, and the app opens again. To install it sooner, choose "Check for Updates" again.
 
 The app installs only updates that are signed with one private key. Its public key is in `mac/update-public-key.txt`. A release build stops if that file has no key.
 
@@ -39,24 +39,26 @@ The app installs only updates that are signed with one private key. Its public k
 1. Unpack Sparkle's tools and make the key. The private key goes into your Keychain, never into a file here:
 
    ```bash
-   mac/get-sparkle.sh build/sparkle/tools
+   mac/get-sparkle.sh build/sparkle-tools
    ```
 
    ```bash
-   build/sparkle/tools/bin/generate_keys --account rejectotron-3000
+   build/sparkle-tools/bin/generate_keys --account rejectotron-3000
    ```
 
 2. Write the public key into the repository, and commit that file:
 
    ```bash
-   build/sparkle/tools/bin/generate_keys --account rejectotron-3000 -p > mac/update-public-key.txt
+   build/sparkle-tools/bin/generate_keys --account rejectotron-3000 -p > mac/update-public-key.txt
    ```
 
 3. Copy the private key to a place outside this Mac, such as a USB drive. Replace `DRIVE` with its name. Anyone who has this file can sign updates, so do not put it in the repository, an issue or a chat:
 
    ```bash
-   build/sparkle/tools/bin/generate_keys --account rejectotron-3000 -x /Volumes/DRIVE/rejectotron-update-key
+   build/sparkle-tools/bin/generate_keys --account rejectotron-3000 -x /Volumes/DRIVE/rejectotron-update-key
    ```
+
+On another Mac, `generate_keys --account rejectotron-3000 -f FILE` puts the key from that copy into the Keychain.
 
 **Build a release.** Set the version in `mac/Info.plist`, both `CFBundleShortVersionString` and `CFBundleVersion`. `mac/build.sh --release` then makes `Rejectotron-3000.dmg` and the signed `appcast.xml` next to it. macOS asks whether `sign_update` may use the key. Both files belong in the same GitHub release, unchanged. Until the first release is public, "Check for Updates" in a release build shows an error, and the daily check shows nothing.
 

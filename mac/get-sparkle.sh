@@ -29,7 +29,7 @@ fi
 
 if ! echo "$checksum  $archive" | shasum --algorithm 256 --check --status; then
   rm "$archive"
-  echo "The archive of Sparkle $version has the wrong checksum, so it was deleted and nothing was unpacked. Run it again to download a new one. If that fails too, do not build: the file is not the one that was tested." >&2
+  echo "The archive of Sparkle $version has the wrong checksum, so it was deleted and nothing was unpacked. Run it again to download a new one. If that fails too, do not build, because the file is not the one that was tested." >&2
   exit 1
 fi
 tar -xf "$archive" -C "$folder" ./Sparkle.framework ./LICENSE ./bin

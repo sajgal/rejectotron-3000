@@ -19,7 +19,7 @@ stop() {
   exit "${2:-1}"
 }
 
-kind=test key= updates= version=
+kind=test key= update_address= version=
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) kind=release; shift; continue ;;
@@ -28,8 +28,8 @@ while [ $# -gt 0 ]; do
   esac
   case "$1" in
     # The script changes the folder below, so the path must not depend on it.
-    --key) key=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
-    --updates-from) updates=${2%/} ;;
+    --key) if [[ "$2" = /* ]]; then key=$2; else key=$PWD/$2; fi ;;
+    --updates-from) update_address=${2%/} ;;
     --version) version=$2 ;;
   esac
   shift 2
@@ -39,22 +39,22 @@ cd "$(dirname "$0")/.."
 if [ -n "$key" ] && [ ! -f "$key" ]; then stop "There is no key in $key."; fi
 if [ $kind = release ]; then
   identifier=io.github.sajgal.rejectotron3000 flags=
-  [ -z "$updates" ] || stop "A release always uses the public update address, so --updates-from is only for test builds." 2
+  [ -z "$update_address" ] || stop "A release always uses the public update address, so --updates-from is only for test builds." 2
   [ -z "$version" ] || stop "The version of a release is in mac/Info.plist, so --version is only for test builds." 2
   # The app also gets the disk image from here. Every release has the same two file names.
-  updates=https://github.com/sajgal/rejectotron-3000/releases/latest/download
+  update_address=https://github.com/sajgal/rejectotron-3000/releases/latest/download
   public_key_file=mac/update-public-key.txt
 else
   identifier=local.rejectotron.dev flags="-D TEST_BUILD"
-  if [ -n "$updates" ]; then
-    [[ "$updates" =~ ^http://localhost:[0-9]+$ ]] || stop "A test build looks for updates only on this Mac, at an address such as http://localhost:8000." 2
+  if [ -n "$update_address" ]; then
+    [[ "$update_address" =~ ^http://localhost:[0-9]+$ ]] || stop "A test build looks for updates only on this Mac, at an address such as http://localhost:8000." 2
     [ -n "$key" ] || stop "--updates-from needs --key, because the app installs only signed updates." 2
     public_key_file=$key.pub
   elif [ -n "$key" ]; then
     stop "In a test build, --key needs --updates-from." 2
   fi
 fi
-if [ -n "$updates" ]; then
+if [ -n "$update_address" ]; then
   public_key=$(tr -d '[:space:]' 2>/dev/null <"$public_key_file" || true)
   # 32 bytes as base64.
   [[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || stop "There is no public key in $public_key_file. The app needs it to check updates. \"Updates\" in README.md says how to make one."
@@ -81,8 +81,8 @@ if [ -n "$version" ]; then
   plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$contents/Info.plist"
 fi
-if [ -n "$updates" ]; then
-  plutil -insert SUFeedURL -string "$updates/appcast.xml" "$contents/Info.plist"
+if [ -n "$update_address" ]; then
+  plutil -insert SUFeedURL -string "$update_address/appcast.xml" "$contents/Info.plist"
   plutil -insert SUPublicEDKey -string "$public_key" "$contents/Info.plist"
 fi
 cp mac/__main__.py select_tool.py resolve_ops.py index.html "$contents/Resources/app/"
@@ -119,7 +119,7 @@ ln -s /Applications "$work/image/Applications"
 hdiutil create -volname "Rejectotron 3000" -srcfolder "$work/image" -format UDZO "$image" >/dev/null
 echo "Built $image"
 
-if [ -z "$updates" ]; then exit; fi
+if [ -z "$update_address" ]; then exit; fi
 
 # Sparkle's tool prints the content of a key file that it cannot read, so its output must not appear.
 sign() {
@@ -148,7 +148,7 @@ cat >"$work/appcast.xml" <<END
       <sparkle:shortVersionString>$(value CFBundleShortVersionString)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$(value LSMinimumSystemVersion)</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="$updates/$(basename "$image")" type="application/octet-stream" length="$(stat -f %z "$image")" sparkle:edSignature="$signature"/>
+      <enclosure url="$update_address/$(basename "$image")" type="application/octet-stream" length="$(stat -f %z "$image")" sparkle:edSignature="$signature"/>
     </item>
   </channel>
 </rss>
