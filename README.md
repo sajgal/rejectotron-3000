@@ -2,7 +2,7 @@
 
 Go through the clips of a DaVinci Resolve timeline, answer yes or no to each, then create a new timeline without the rejected ones.
 
-It runs as a Mac app or from the terminal. Both need Resolve Studio with Preferences > System > General > External scripting set to Local, and `ffmpeg`.
+It runs as a Mac app or from the terminal. Both need Resolve Studio with Preferences > System > General > External scripting set to Local. The terminal script also needs `ffmpeg`.
 
 ## Mac app
 
@@ -14,7 +14,9 @@ mac/build.sh
 
 This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`.
 
-Open your project and its timeline in Resolve, then open the app. Closing the window quits it. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`.
+Open your project and its timeline in Resolve, then open the app. Closing the window quits it. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
+
+The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
 
 ## Terminal
 
@@ -64,11 +66,11 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 - Music, voice-over, titles, transitions and timeline markers are left out of the new timeline, because they would no longer line up.
 - Gaps you left on purpose are closed too.
 - The moving preview is made from the original file and has no grade. The frame strip comes from Resolve and has the grade.
-- Previews take up to 5 GB. The terminal script keeps them in `data/previews`. You can delete that folder at any time.
+- Previews take up to 5 GB, and the oldest are deleted first. The terminal script keeps them in `data/previews`. You can delete that folder at any time.
 
 ## Tests
 
-`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It does not need Resolve.
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also compiles the preview program and tries it on generated films. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
