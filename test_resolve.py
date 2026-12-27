@@ -59,21 +59,21 @@ def reject_first_clip(timeline):
     select_tool.decide({"timeline": timeline.GetUniqueId(), "clip": clip, "value": "no"})
 
 
-class Cut(BaseException):
-    """Python stops here. The code catches only Exception, so it cleans up as little as after a real stop."""
+class PythonStopped(BaseException):
+    """Stands for a stop of Python. The code catches only Exception, so it cleans up as little as after a real stop."""
 
 
 def cut_off_creation(timeline):
     """Stop a creation before the gaps are closed, and return the unfinished timeline that it leaves."""
 
     def stop(clean):
-        raise Cut()
+        raise PythonStopped()
 
     before = {t.GetUniqueId() for t in ops.all_timelines(ops.get_project())}
     close_gaps, ops.close_gaps = ops.close_gaps, stop
     try:
         create_as_page(timeline)
-    except Cut:
+    except PythonStopped:
         pass
     finally:
         ops.close_gaps = close_gaps

@@ -28,9 +28,9 @@ This was tested with a creation from 500 clips.
 
 - If Resolve quits or crashes during a call, the call ends with a `TypeError` that says `'NoneType' object is not callable`. It did not hang. Every later call on an old object fails the same way.
 - After that, `scriptapp("Resolve")` returns `None` at once until Resolve runs again.
-- A quit through AppleScript was not held up by a running script, although `osascript` printed "User cancelled".
+- A running script did not delay a quit through AppleScript, although `osascript` printed "User cancelled".
 - With Live Save on, a new timeline was still there after a quit and after a force quit, with the same ID.
-- A force quit lost the last changes. The rejected clips that were deleted about 0.1 seconds earlier were back.
+- A force quit lost the last changes. The rejected clips that were deleted about 0.1 seconds earlier were back. In another try, a `SetName` just before the force quit was kept.
 - After a restart, Resolve opened a new "Untitled Project" and not the last project.
 
 ## Media and timelines

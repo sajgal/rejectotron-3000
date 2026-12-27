@@ -322,15 +322,17 @@ function askCreate(changed) {
   if (changed) lines.unshift('The timeline changed in Resolve, so nothing was created yet. These are the new numbers.');
   if (data.others) lines.push(`${data.others === 1 ? '1 other item' : data.others + ' other items'}, such as music, voice-over or titles, will also be left out.`);
   lines.push('Don\'t edit in Resolve until this finishes.');
-  tell(`Create "${data.next}"?`, lines, runCreate);
+  const shown = { timeline: data.timeline, clips: data.clips, others: data.others };
+  tell(`Create "${data.next}"?`, lines, () => runCreate(shown));
 }
 
-async function runCreate() {
+// Sends exactly what the question was about, so Python can tell whether the timeline changed since.
+async function runCreate(shown) {
   busy = true; dialogs = []; loadToken++; $('#video').pause(); refresh();
   $('#create').textContent = 'Creating timeline';
-  let timeline = data.timeline, report;
+  let timeline = shown.timeline, report;
   try {
-    const r = await api('/api/create', { timeline, clips: data.clips, others: data.others });
+    const r = await api('/api/create', shown);
     if (r.changed) report = loaded => { if (loaded) askCreate(true); };
     else {
       timeline = r.timeline;
@@ -370,9 +372,11 @@ function warnIfOlder(ask) {
 }
 
 // The report is called once the timeline is read or could not be read, and may open a dialog.
+// With a report, only the yellow bar warns about an older version.
 async function load(timeline, report) {
   loadToken++;
   dialogs = [];
+  $('#create').disabled = true;
   queue.forEach(job => job.reject(new Error('Timeline changed')));
   queue = [];
   $('#video').pause();

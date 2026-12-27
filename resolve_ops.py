@@ -288,7 +288,7 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
 
     No clip is re-created this way, so grades, effects, speed and audio stay exact. The original is only read.
     Calls remember with the ID of the new timeline once it exists, and forget once it is finished or deleted.
-    Returns the new timeline and a dict of original clip id -> new clip id.
+    Returns the ID and name of the new timeline, and a dict of original clip id -> new clip id.
     """
     user_timeline = project.GetCurrentTimeline()
     clean = clean_id = None
@@ -334,8 +334,6 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
             raise ResolveError("The new timeline did not match your clips, so it was deleted.")
         if not clean.SetName(final_name):
             raise ResolveError("Resolve could not name the new timeline '%s', so it was deleted." % final_name)
-        forget(clean_id)
-        return clean, {old: copy_ids[old] for old in kept}
     except Exception as error:
         try:
             project.SetCurrentTimeline(user_timeline)
@@ -345,5 +343,8 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
         if deleted:
             forget(clean_id)
         elif clean:
-            raise ResolveError("Something went wrong, and Resolve could not delete the unfinished timeline.") from error
+            raise ResolveError("The clean timeline was not finished, and Resolve could not delete it.") from error
         raise
+    # Outside of the try, because an error here must not delete a finished timeline.
+    forget(clean_id)
+    return clean_id, final_name, {old: copy_ids[old] for old in kept}

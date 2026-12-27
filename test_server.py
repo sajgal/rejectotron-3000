@@ -45,7 +45,7 @@ def create_clean_timeline(project, original, rejected, remember, forget):
     (pathlib.Path(__file__).parent.parent / "started").touch()
     time.sleep(1)
     forget("clean-1")
-    return Timeline(), {"c1": "n1"}
+    return "clean-1", "Cut v1", {"c1": "n1"}
 """
 
 

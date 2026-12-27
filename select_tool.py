@@ -107,7 +107,7 @@ def only_creation():
         yield
 
 
-def left_behind(project):
+def unfinished_timelines(project):
     """The unfinished timelines with a saved ID in this project.
 
     One with another name is left out: the user renamed it, or Python stopped just after it was finished.
@@ -221,7 +221,10 @@ class Previews:
 
 
 def read_clips(timeline):
-    """What the page shows of the timeline and sends back when the user confirms."""
+    """The clips and the number of other items. The page shows them and sends them back when the user confirms.
+
+    Previews and the page look the clips up in the global clips, so this updates it too.
+    """
     found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
     clips.update({c["id"]: c for c in found})
     return {
@@ -235,7 +238,7 @@ def unfinished_to_ask_about(project):
         return []
     try:
         with only_creation():
-            return [{"id": t.GetUniqueId(), "name": t.GetName()} for t in left_behind(project)]
+            return [{"id": t.GetUniqueId(), "name": t.GetName()} for t in unfinished_timelines(project)]
     except StillCreating:
         return []
 
@@ -284,17 +287,17 @@ def create(body):
         project_id = project.GetUniqueId()
         decisions = load_state(body["timeline"])["decisions"]
         rejected = {clip for clip, value in decisions.items() if value == "no"}
-        clean, new_ids = ops.create_clean_timeline(
+        clean_id, name, new_ids = ops.create_clean_timeline(
             project,
             original,
             rejected,
-            remember=lambda clean_id: remember_unfinished(clean_id, project_id, body["timeline"]),
+            remember=lambda new_id: remember_unfinished(new_id, project_id, body["timeline"]),
             forget=forget_unfinished,
         )
         # Yes answers carry over, so only the skipped clips are still undecided.
         carried = {new: "yes" for old, new in new_ids.items() if decisions.get(old) == "yes"}
-        save_state(clean.GetUniqueId(), {"decisions": carried})
-        return {"timeline": clean.GetUniqueId(), "name": clean.GetName(), "kept": len(new_ids)}
+        save_state(clean_id, {"decisions": carried})
+        return {"timeline": clean_id, "name": name, "kept": len(new_ids)}
 
 
 def answer_unfinished(body):
@@ -304,7 +307,7 @@ def answer_unfinished(body):
     with MUST_FINISH, ops.LOCK, only_creation():
         if body["answer"] == "delete":
             project = ops.get_project()
-            found = [t for t in left_behind(project) if t.GetUniqueId() == body["timeline"]]
+            found = [t for t in unfinished_timelines(project) if t.GetUniqueId() == body["timeline"]]
             if not found:
                 raise ops.ResolveError("That unfinished timeline is not in the project that is open in Resolve, so nothing was deleted.")
             ops.delete_unfinished(project, found[0], load_unfinished()[body["timeline"]]["original"])

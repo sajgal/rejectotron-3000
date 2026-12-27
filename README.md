@@ -56,7 +56,7 @@ The button works once you have rejected at least one clip:
 5. It names the new timeline "<name> v1", or the next free version number. Running it on "<name> v1" makes "<name> v2".
 6. It opens the new timeline in Resolve and in Rejectotron 3000. Yes answers carry over, so only the skipped clips are undecided.
 
-If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may stay in your project. It may still hold rejected clips. Rejectotron 3000 asks whether to delete it the next time it reads a timeline of that project. After "Keep it", it never asks about that one again. It asks only about timelines it made, whose IDs it saved with the decisions, and not about one that you renamed.
+If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may stay in your project. It may still hold rejected clips. Rejectotron 3000 asks whether to delete it the next time it reads a timeline of that project. After "Keep it", it never asks about that one again. It saves the IDs of the timelines it makes and asks only about those. It does not ask about one that you renamed.
 
 ## Limits
 
