@@ -121,6 +121,24 @@ If the open project is empty and was never saved, Resolve does not keep it. The 
 
 `--only TEXT` runs the checks with that text in their title. `--clips 500` without `--hold` only measures a timeline of 500 clips: the check that runs every 2 seconds, the update after an edit, how long still frames wait meanwhile, and a clean timeline.
 
+### Try a Resolve function
+
+To find out what Resolve does, write a Python file and run it in the test project:
+
+```bash
+python3 test_resolve.py --try /tmp/lab.py
+```
+
+The file finds `bench`, `ops` and `select_tool`. `bench` is the `Bench` of `test_resolve.py`, with the test project open and empty and the test film imported. For example:
+
+```python
+timeline = bench.example()
+clip = ops.judged_items(timeline)[0]
+print(clip.SetEnd(timeline.GetStartFrame() + 24), clip.GetSourceEndFrame())
+```
+
+The script switches projects only when that is safe, as above. Afterwards it deletes the test timelines and opens your project again, also if the file raises an error. If Resolve stopped answering while the file ran, the script says so. If Resolve is closed then, the next run deletes the test timelines.
+
 ### Try the app by hand
 
 With Resolve open, run:

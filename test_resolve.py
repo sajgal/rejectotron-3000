@@ -941,12 +941,11 @@ def connect():
 
 
 def was_stopped(manager):
-    """Whether this object is from a Resolve that has quit. It stays useless when Resolve runs again."""
+    """Whether this object is from a Resolve that has quit or is about to. It stays useless when Resolve runs again."""
     try:
-        manager.GetCurrentProject()
+        return manager.GetCurrentProject() is None  # A Resolve that was about to quit once answered None to every call.
     except TypeError:
         return True
-    return False
 
 
 def clean_up(bench, before):
@@ -991,6 +990,24 @@ def run_checks(bench, selected):
             bench.say(text.replace("\n", "\n      "))
         else:
             print("ok    %s" % title, flush=True)
+    return failed
+
+
+def try_file(bench, path, code):
+    """Run the code of this file in the empty test project. It finds bench, ops and select_tool. The answer is whether it failed."""
+    bench.empty()
+    select_tool.save_unfinished({})
+    bench.import_media()
+    failed = False
+    try:
+        exec(code, {"__name__": "__main__", "__file__": str(path), "bench": bench, "ops": ops, "select_tool": select_tool})
+    except (Exception, SystemExit):
+        failed = True
+        print("FAIL  %s" % path.name)
+        bench.say(traceback.format_exc().strip().replace("\n", "\n      "))
+    if was_stopped(bench.manager):
+        failed = True
+        print("FAIL  Resolve stopped answering while %s ran. Do not trust what it printed after that." % path.name, flush=True)
     return failed
 
 
@@ -1056,18 +1073,27 @@ def main():
     parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips, or with --hold, open a timeline with N clips")
     parser.add_argument("--film", action="append", type=Path, metavar="PATH", help="with --hold, open a timeline with about 3 seconds of this film instead. Repeat it for more films. They are only read")
     parser.add_argument("--other-project", type=int, nargs="?", const=20, metavar="SECONDS", help="with --hold, first open a second test project without a timeline, then with one, then go back and delete it. Each step lasts 20 seconds or as long as you say")
+    parser.add_argument("--try", dest="file", type=Path, metavar="FILE", help="only run this Python file in the test project. It finds bench, ops and select_tool")
     parser.add_argument("--reopen", action="store_true", help="only open the test project again after a restart of Resolve, while --hold waits")
     args = parser.parse_args()
     if args.other_project is not None and (args.other_project < 1 or not args.hold or args.clips or args.film):
         parser.error("--other-project works only with --hold, without --clips and --film, and from 1 second")
     if args.reopen and len(sys.argv) > 2:
         parser.error("--reopen works only alone")
+    if args.file and len(sys.argv) > (2 if "=" in sys.argv[1] else 3):
+        parser.error("--try works only alone")
     if args.film and (args.clips or not args.hold):
         parser.error("--film works only with --hold and without --clips")
     films = list(dict.fromkeys(path.absolute() for path in args.film or []))
     for path in films:
         if not path.is_file():
             sys.exit("There is no file at %s. Nothing was changed." % path)
+    code = None
+    if args.file:
+        try:
+            code = compile(args.file.read_bytes(), str(args.file), "exec")
+        except (OSError, SyntaxError, ValueError) as error:
+            sys.exit("%s cannot run: %s. Nothing was changed." % (args.file, error))
     selected = [c for c in checks if not args.only or args.only.lower() in c[0].lower()]
     if args.clips:
         selected = [("Creates a clean timeline from %d clips" % args.clips, lambda b: times_a_long_timeline(b, args.clips))]
@@ -1091,7 +1117,12 @@ def main():
                 open_test_project(manager)
                 remove_other_project(manager)  # One that a run left when it was cut off.
                 bench = Bench(resolve, manager, manager.GetCurrentProject(), Path(folder))
-                failed = hold(bench, args.clips, films, args.other_project) if args.hold else run_checks(bench, selected)
+                if args.file:
+                    failed = try_file(bench, args.file, code)
+                elif args.hold:
+                    hold(bench, args.clips, films, args.other_project)
+                else:
+                    failed = run_checks(bench, selected)
             finally:
                 # A second Control-C would leave the test project open.
                 signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -1108,6 +1139,8 @@ def main():
         sys.exit("STOPPED  Resolve closed while the script was using it. The test timelines are deleted.")
     if args.hold:
         return
+    if args.file:
+        sys.exit(1 if failed else 0)
     print("%d of %d checks passed." % (len(selected) - failed, len(selected)))
     sys.exit(1 if failed else 0)
 

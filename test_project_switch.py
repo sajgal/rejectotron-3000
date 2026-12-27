@@ -14,7 +14,7 @@ import resolve_ops
 import test_resolve
 from test_resolve import (
     OTHER_PROJECT, PREFIX, TEST_PROJECT, Previous, Stop, clean_up, folder_path, make_other_project, open_test_project, reason_to_stay,
-    remove_other_project, reopen,
+    remove_other_project, reopen, try_file,
 )
 
 
@@ -170,6 +170,11 @@ class Bench:
     def empty(self):
         self.emptied.append(self.manager.GetCurrentProject().GetName())
 
+    def import_media(self):
+        pass
+
+    say = staticmethod(test_resolve.Bench.say)
+
 
 class Resolve:
     def __init__(self):
@@ -190,6 +195,9 @@ class SwitchTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.saved_id = Path(folder.name) / "build" / "other test project.json"
         self.replace("OTHER_PROJECT_ID", self.saved_id)
+        data = mock.patch.object(test_resolve.select_tool, "DATA", Path(folder.name))  # Never the real decisions.
+        data.start()
+        self.addCleanup(data.stop)
 
     def set_live_save(self, value):
         folder = tempfile.TemporaryDirectory()
@@ -274,6 +282,17 @@ class OptionTest(unittest.TestCase):
 
     def test_reopen_works_only_alone(self):
         self.assertIn("only alone", self.run_script("--reopen", "--hold"))
+
+    def test_try_works_only_alone(self):
+        for options in (["--try", __file__, "--hold"], ["--hold", "--try", __file__], ["--try=" + __file__, "--clips", "5"]):
+            self.assertIn("only alone", self.run_script(*options), options)
+
+    def test_a_file_that_cannot_run_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            wrong = Path(folder) / "wrong.py"
+            wrong.write_text("def (")
+            for path in (wrong, Path(folder) / "missing.py"):
+                self.assertIn("Nothing was changed", self.run_script("--try", str(path)))
 
 
 class SwitchAndReturnTest(SwitchTest):
@@ -547,6 +566,47 @@ class RestartTest(SwitchTest):
             clean_up(self.bench, self.before)
         self.assertEqual(self.bench.emptied, [])
         self.assertIs(self.manager.project, self.film)
+
+    def try_code(self, source):
+        """Whether the file failed, and what the script printed. The script has cleaned up afterwards, as main does."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            try:
+                failed = try_file(self.bench, Path("lab.py"), compile(source, "lab.py", "exec"))
+            finally:
+                clean_up(self.bench, self.before)
+        return failed, output.getvalue()
+
+    def test_a_tried_file_finds_the_bench_and_the_project_comes_back(self):
+        self.start()
+        failed, output = self.try_code("print(bench.manager.GetCurrentProject().GetName(), ops.split_version('Cut v2'), select_tool.list_id([]) != '')")
+        self.assertEqual((failed, output), (False, TEST_PROJECT + " ('Cut', 2) True\n"))
+        self.assertEqual(self.bench.emptied, [TEST_PROJECT, TEST_PROJECT])
+        self.assertIs(self.bench.manager.project, self.film)
+
+    def test_a_tried_file_that_fails_is_cleaned_up_too(self):
+        for source, message in (("1 / 0", "ZeroDivisionError"), ("raise SystemExit('enough')", "enough")):
+            with self.subTest(source):
+                self.start()
+                failed, output = self.try_code(source)
+                self.assertTrue(failed)
+                self.assertIn(message, output)
+                self.assertNotIn("stopped answering", output)
+                self.assertEqual(self.bench.emptied, [TEST_PROJECT, TEST_PROJECT])
+                self.assertIs(self.bench.manager.project, self.film)
+
+    def test_a_tried_file_that_ends_resolve_is_reported_and_cleaned_up_after_a_restart(self):
+        for what, manager in (("closed", StoppedManager()), ("answers None", Manager(None, self.saved))):
+            with self.subTest(what):
+                self.start()
+                self.restart(Project("Untitled Project"))
+                self.bench.manager = Manager(self.test_project, self.saved)
+                self.bench.gone = manager
+                failed, output = self.try_code("bench.manager = bench.gone")
+                self.assertTrue(failed)
+                self.assertIn("Resolve stopped answering while lab.py ran", output)
+                self.assertEqual(self.bench.emptied, [TEST_PROJECT, TEST_PROJECT])
+                self.assertIs(self.manager.project, self.film)
 
     def test_resolve_is_still_closed(self):
         self.start()
