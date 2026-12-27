@@ -465,9 +465,9 @@ function askCreate(changed) {
   tell(`Create "${data.next}"?`, lines, () => runCreate(shown));
 }
 
-// The app calls load with this after Python stopped during a creation.
-function tellCreationWasCut(isLoaded) {
-  if (isLoaded) tell('The timeline was not created', ['Rejectotron 3000 stopped before it was finished, and has started again. Your original timeline did not change.']);
+// The app calls load with this after Python stopped during a creation, or right after one that failed.
+function tellNotCreated(isLoaded) {
+  if (isLoaded) tell('The timeline was not created', ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']);
 }
 
 // Sends exactly what the question was about, so Python can tell whether the timeline changed since.

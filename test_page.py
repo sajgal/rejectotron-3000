@@ -554,7 +554,7 @@ class PageTest(test_server.ServerTest):
         saved = self.data / "timeline-of-one.json"
         self.assertEqual(self.decisions(), json.loads(saved.read_text())["decisions"] if saved.exists() else {})
 
-    CUT = ["The timeline was not created", "Rejectotron 3000 stopped before it was finished, and has started again. Your original timeline did not change.", "Close"]
+    CUT = ["The timeline was not created", "Rejectotron 3000 stopped and has started again. Your original timeline did not change.", "Close"]
     ASK = ["Delete \"Name of clean-of-one\"?", "This clean timeline was never finished. It may still hold rejected clips.",
            "Your original timeline did not change.", "Keep it", "Delete it"]
 

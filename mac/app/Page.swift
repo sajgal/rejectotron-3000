@@ -154,7 +154,7 @@ import WebKit
         needsTimeline = true
         isReading = true
         let place = places[project]
-        call("load(timeline, wasCreationCut ? tellCreationWasCut : undefined, clip, project)",
+        call("load(timeline, wasCreationCut ? tellNotCreated : undefined, clip, project)",
              ["wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project])
     }
 
