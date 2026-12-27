@@ -30,12 +30,17 @@ import SwiftUI
 
         page.onStarted = { [weak self] in self?.watcher.checkNow() }
         page.onCreating = { [weak self] in self?.watcher.isPaused = $0 }
+        page.onOpen = { NSWorkspace.shared.open($0) }
         watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
         watcher.onCase = { [weak self] in self?.show($0) }
         watcher.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        page.checkAgain()
+    }
 
     @objc func deletePreviews(_ sender: Any?) {
         page.deletePreviews()

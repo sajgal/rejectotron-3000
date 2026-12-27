@@ -7,6 +7,8 @@ import WebKit
     var onCreating: ((Bool) -> Void)?
     /// Called when the page can take calls.
     var onStarted: (() -> Void)?
+    /// Called with an address after a click on a button that leads out of the app.
+    var onOpen: ((URL) -> Void)?
 
     private struct Place {
         let timeline: String
@@ -21,7 +23,15 @@ import WebKit
         case notRead = "not read"
         case creating
         case created
+        case open
     }
+
+    /// The addresses that the page may open, by the names it uses for them.
+    private static let addresses = [
+        "access settings": "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+        "extension settings": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+        "raw player download": "https://www.blackmagicdesign.com/products/blackmagicraw",
+    ]
 
     static let background = NSColor(white: 0x16 / 255, alpha: 1) // The page's own background color.
 
@@ -83,6 +93,11 @@ import WebKit
         if isStarted { call("cover()") }
     }
 
+    /// Checks again what the user may have fixed in System Settings. The clip on screen then plays by itself.
+    func checkAgain() {
+        if isStarted { call("checkAgain()") }
+    }
+
     /// The page asks Python to delete them, because it also has to load the clip on screen again.
     func deletePreviews() {
         call("deletePreviews()")
@@ -95,7 +110,7 @@ import WebKit
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let name = body["event"] as? String,
               let event = Event(rawValue: name) else { return }
-        testLog("page: " + ([name] + ["project", "timeline", "clip"].compactMap { body[$0] as? String }).joined(separator: " "))
+        testLog("page: " + ([name] + ["project", "timeline", "clip", "page"].compactMap { body[$0] as? String }).joined(separator: " "))
         switch event {
         case .started:
             // Also after WebKit has loaded the page again. Nothing that ran in the old one ends any more.
@@ -117,6 +132,9 @@ import WebKit
             onCreating?(true)
         case .created:
             onCreating?(false)
+        case .open:
+            guard let page = body["page"] as? String, let address = Self.addresses[page] else { return }
+            onOpen?(URL(string: address)!)
         }
     }
 }

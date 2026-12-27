@@ -45,6 +45,16 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 | S | Preview speed: 1x, 1.5x, 2x |
 | G | Overview of all clips |
 
+## Clips that cannot play
+
+A clip without a preview stays in its place, with a still frame as the large picture. You can still say yes or no to it or skip it. One line gives the reason:
+
+- **The file is missing.** The clip plays by itself once its drive is connected again.
+- **macOS blocks access, Blackmagic RAW is turned off, or Blackmagic RAW Player is missing.** The app has a button that leads to the fix. It checks again when you come back to its window, and the clip then plays by itself.
+- **Anything else,** such as an MXF file in the app or a clip without a file of its own. The preview is tried twice before the line appears.
+
+The terminal script tells only a missing file from the rest, because `ffmpeg` gives no other reasons.
+
 ## What "Create clean timeline" does
 
 Your timeline is never changed. Decisions are saved as you give them, by the terminal script in `data/`, so you can stop and continue later.
@@ -74,7 +84,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It opens no window and does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 

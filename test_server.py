@@ -59,6 +59,7 @@ CLIPS_IN_RESOLVE = """
 class Timeline:
     GetUniqueId = lambda self: "timeline-1"
     GetName = lambda self: "Cut"
+    GetItemsByUniqueIds = lambda self, ids: ids
 
 class Project:
     GetUniqueId = lambda self: "project-1"
@@ -71,12 +72,20 @@ def get_project():
 def all_timelines(project):
     return [Timeline()]
 
+def get_timeline(project, timeline_id):
+    return Timeline()
+
 def judged_items(timeline):
     import json, pathlib
     return json.loads((pathlib.Path(__file__).parent.parent / "clips.json").read_text())
 
 def clip_info(timeline, item):
     return {"name": item["id"], "start": 0, "seconds": 1, "speed": 100, "source": [10, 34], "fps": 24.0, **item}
+
+def frame_strip(item):
+    import base64
+    picture = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    return picture, {"width": 60, "height": 10, "columns": 6, "rows": 1, "cellWidth": 10, "cellHeight": 10}
 
 def other_items_count(timeline):
     return 0
@@ -123,6 +132,8 @@ case $(cat "$film") in
   slow) exec sleep 30 ;;
   crash) kill -TRAP $$ ;;
   code*) echo "a warning" >&2; echo "the reason" >&2; exit "$(sed 's/code //' "$film")" ;;
+  vanish) rm "$film"; exit 1 ;;
+  once) echo film > "$film"; exit 1 ;;
 esac
 """
 
@@ -472,7 +483,61 @@ class PreviewTest(ServerTest):
         self.open_clips(a="crash", b="film")
         self.assertEqual(self.finished("a", "b")["reason"], "other")
         self.wait_until(lambda: self.files() == [".mp4"], "The second preview was not made")
-        self.assertEqual(self.runs(), ["start a", "start b"])
+        self.assertEqual(self.runs(), ["start a", "start a", "start b"])
+
+    def test_only_a_failure_without_a_known_reason_is_tried_once_more(self):
+        self.open_clips(a="code 1", b="code 3", c="code 4", d="code 5")
+        for name in ("a", "b", "c", "d"):
+            self.finished(name)
+        self.assertEqual(self.runs(), ["start a", "start a", "start b", "start c", "start d"])
+
+    def test_failure_that_does_not_happen_again_is_never_shown(self):
+        self.open_clips(a="once")
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+        self.assertEqual(self.runs(), ["start a", "start a"])
+        for preview in self.previews.iterdir():
+            preview.unlink()
+        (self.films / "a").write_text("once")
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+
+    def check_again(self):
+        self.assertEqual(self.ask("/api/previews/check", {"all": True}, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+
+    def test_what_the_user_can_fix_in_macos_is_checked_again_when_the_app_asks(self):
+        fixable = {"b": "access refused", "c": "raw extension off", "d": "raw player missing"}
+        self.open_clips(a="code 1", b="code 3", c="code 4", d="code 5")
+        for name in ("a", "b", "c", "d"):
+            self.finished(name)
+            (self.films / name).write_text("film")
+        for name, reason in fixable.items():
+            self.assertEqual(self.want(name)["reason"], reason, "It was checked again too early")
+        self.check_again()
+        for name in fixable:
+            self.assertEqual(self.finished(name), {"state": "ready"})
+        self.assertEqual(self.want("a")["reason"], "other")
+
+    def test_missing_file_is_made_once_it_is_back(self):
+        self.open_clips(gone=None)
+        self.assertEqual(self.finished("gone")["reason"], "offline")
+        (self.films / "gone").write_text("film")
+        self.assertEqual(self.finished("gone"), {"state": "ready"})
+
+    def test_still_frames_of_a_missing_file_are_made_again_once_it_is_back(self):
+        """Resolve gives pictures that say "Media Offline" while the file is missing."""
+        self.open_clips(gone=None)
+        sheet = lambda: json.loads(self.ask("/api/strip?timeline=timeline-1&clip=gone", Cookie=self.cookie)[1])
+        first = sheet()
+        self.assertTrue(first["offline"])
+        self.assertEqual(sheet(), first)
+        (self.films / "gone").write_text("film")
+        second = sheet()
+        self.assertFalse(second["offline"])
+        self.assertNotEqual(second["made"], first["made"])
+        self.assertEqual(sheet(), second)
+
+    def test_file_that_disappears_during_its_preview_is_offline(self):
+        self.open_clips(a="vanish")
+        self.assertEqual(self.finished("a")["reason"], "offline")
 
     def test_clip_without_a_file_is_not_called_offline(self):
         self.start_with([{"id": "title", "path": ""}])

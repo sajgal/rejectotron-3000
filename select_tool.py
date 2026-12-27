@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,7 +29,7 @@ CACHE_LIMIT = 5 * 1024 ** 3
 PREVIEW_PROGRAM = None  # The app sets the path of its own program. The terminal script has none and uses ffmpeg.
 
 clips = {}  # clip id -> clip_info, filled when a timeline is loaded
-strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only
+strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only. The layout also says whether the file was missing.
 
 # Held while something is written that must not stop halfway. The Mac app's start code takes it before it exits.
 # A function that needs ops.LOCK too takes this one first.
@@ -150,6 +151,7 @@ class Previews:
         self.wanted = []
         self.running = None  # (clip id, process)
         self.failed = {}  # clip id -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
+        self.tried = set()  # The IDs of clips that failed once for no known reason. They get one more try.
         self.killed = False  # Whether the running process was killed here. Any other end by a signal is a crash.
         self.deleting = False
         self.wake = threading.Condition()
@@ -171,10 +173,21 @@ class Previews:
         return {"state": "failed", **failure} if failure else {"state": "working"}
 
     def want(self, clip_ids):
+        """Make these previews in this order and no others. A clip whose missing file is back gets a new try."""
+        offline = [c for c in clip_ids if self.failed.get(c, {}).get("reason") == "offline"]
+        back = [c for c in offline if not is_missing(c)]
         with self.wake:
+            for clip_id in back:
+                self.failed.pop(clip_id, None)
             self.wanted = [c for c in clip_ids if c in clips]
             if self.running and self.running[0] not in self.wanted:
                 self._kill()
+            self.wake.notify_all()
+
+    def check_again(self):
+        """Forget the failures that the user can fix in macOS. The page asks again for the previews it needs."""
+        with self.wake:
+            self.failed = {c: f for c, f in self.failed.items() if f["reason"] not in FAILURE_REASONS.values()}
             self.wake.notify_all()
 
     def stop(self):
@@ -194,6 +207,7 @@ class Previews:
                     preview.unlink(missing_ok=True)
                 self.wanted = []
                 self.failed = {}
+                self.tried = set()
             finally:
                 self.deleting = False
                 self.wake.notify_all()
@@ -204,6 +218,13 @@ class Previews:
             self.running[1].kill()
 
     def _fail(self, clip_id, error, reason="other"):
+        """Remember why this clip cannot play. Without a known reason, it first gets one more try."""
+        if reason == "other" and is_missing(clip_id):
+            reason = "offline"  # Its drive was disconnected while the preview was being made.
+        if reason == "other" and clips[clip_id]["path"] and clip_id not in self.tried:
+            self.tried.add(clip_id)
+            return
+        self.tried.discard(clip_id)
         self.failed[clip_id] = {"reason": reason, "error": str(error)}
 
     def _next(self):
@@ -223,7 +244,7 @@ class Previews:
                 if not clip["path"]:
                     self._fail(clip_id, "This clip has no file of its own.")
                     continue
-                if not os.path.isfile(clip["path"]):
+                if is_missing(clip_id):
                     self._fail(clip_id, "The original file is offline.", "offline")
                     continue
                 target = self.path(clip)
@@ -242,6 +263,7 @@ class Previews:
                 if process.returncode == 0:
                     try:
                         temp.replace(target)
+                        self.tried.discard(clip_id)
                     except OSError as error:
                         self._fail(clip_id, error)
                 elif not self.killed:
@@ -383,14 +405,24 @@ def answer_unfinished(body):
     return {}
 
 
+def is_missing(clip_id):
+    """Whether the original file of this clip is missing. A clip without a file of its own misses none."""
+    path = clips.get(clip_id, {}).get("path")
+    return bool(path) and not os.path.isfile(path)
+
+
 def strip(timeline_id, clip_id):
-    if clip_id not in strips:
+    """The layout of the still frames. While the file is missing they may only say "Media Offline", so they are made again once it is back."""
+    missing = is_missing(clip_id)
+    old = strips.get(clip_id)
+    if not old or (old[1]["offline"] and not missing):
         with ops.LOCK:
             timeline = ops.get_timeline(ops.get_project(), timeline_id)
             item = timeline.GetItemsByUniqueIds([clip_id])[0]
             if not item:
                 raise ops.ResolveError("This clip is no longer on the timeline.")
-            strips[clip_id] = ops.frame_strip(item)
+            picture, layout = ops.frame_strip(item)
+            strips[clip_id] = picture, {**layout, "offline": missing, "made": time.time_ns()}
     return strips[clip_id][1]
 
 
@@ -478,6 +510,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/create": create,
             "/api/unfinished": answer_unfinished,
             "/api/previews/delete": self.delete_previews,
+            "/api/previews/check": self.check_previews,
         }.get(self.path)
         if not action:
             return self.reply({"error": "Not found"}, status=404)
@@ -485,6 +518,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def delete_previews(self, body):
         self.server.previews.delete_all()
+        return {}
+
+    def check_previews(self, body):
+        self.server.previews.check_again()
         return {}
 
     def send_video(self, path):

@@ -46,7 +46,9 @@
   #progress::before, #progress i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #fff4; }
   #progress i { background: var(--focus); transform: scaleX(0); transform-origin: left; }
   #progress:hover::before, #progress:hover i { height: 9px; }
-  #note { position: absolute; left: 12px; bottom: 24px; background: #000b; padding: 4px 10px; border-radius: 4px; }
+  #note { position: absolute; left: 12px; bottom: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+          max-width: calc(100% - 24px); background: #000b; padding: 4px 10px; border-radius: 4px; }
+  #note button { margin: 4px 0; padding: 4px 10px; }
   #strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
   .cell { background: #000 no-repeat; aspect-ratio: 16 / 9; }
   #controls { display: flex; align-items: center; gap: 12px; }
@@ -70,6 +72,7 @@
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 52ch; padding: 22px; }
   dialog::backdrop { background: #000a; }
   dialog h2 { margin: 0 0 10px; font-size: 18px; } dialog p { margin: 0 0 10px; }
+  dialog ol { margin: 0; padding-left: 22px; } dialog li { margin: 0 0 8px; }
   dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
   #go { background: var(--text); color: #111; }
 </style>
@@ -88,7 +91,7 @@
   <div id="stage">
     <video id="video" loop playsinline></video>
     <div id="poster"><div class="cell"></div></div>
-    <div id="note" hidden></div>
+    <div id="note" hidden><span role="status"></span><button></button></div>
     <div id="progress" aria-hidden="true" hidden><i></i></div>
   </div>
   <div id="strip"></div>
@@ -156,8 +159,9 @@ async function runStrip({ clip, timeline, resolve, reject }) {
   try {
     const sheet = await api(`/api/strip?timeline=${timeline}&clip=${clip.id}`);
     sheet.image = new Image(); // Kept so the browser does not drop the picture.
-    sheet.image.src = sheet.url = '/strip.jpg?clip=' + clip.id;
+    sheet.image.src = sheet.url = `/strip.jpg?clip=${clip.id}&made=${sheet.made}`;
     await sheet.image.decode();
+    if (sheet.offline) stripCache.delete(clip.id); // Python makes it again once the file is back.
     resolve(sheet);
   } catch (error) { reject(error); }
   active--;
@@ -191,7 +195,39 @@ function refresh() {
   tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null });
 }
 
-function note(text) { $('#note').hidden = !text; $('#note').textContent = text || ''; }
+function note(text, button, onClick) {
+  $('#note').hidden = !text;
+  $('#note span').textContent = text || '';
+  $('#note button').hidden = !button;
+  $('#note button').textContent = button || '';
+  $('#note button').onclick = onClick || null;
+}
+
+// Why a clip cannot play, by the reason that Python gives. The buttons need the Mac app, which opens the pages.
+const failures = {
+  other: ["This clip can't play here. You can still decide from the frames."],
+  offline: ['The original file is offline. Connect its drive to play this clip.'],
+  'access refused': ['macOS blocks access to this footage. Turn on Rejectotron 3000 under Files & Folders.',
+    'Open System Settings', () => tellApp('open', { page: 'access settings' })],
+  'raw extension off': ['Blackmagic RAW playback is turned off on this Mac.', 'Show Me How', showRawSteps],
+  'raw player missing': ['Install Blackmagic RAW Player to play this clip.',
+    'Open the download page', () => tellApp('open', { page: 'raw player download' })],
+};
+function noteFailure(reason) {
+  const [line, button, onClick] = failures[reason];
+  note(line, app && button, onClick);
+}
+function showRawSteps() {
+  const steps = document.createElement('ol');
+  for (const text of ['Go to General > Login Items & Extensions and scroll down to Extensions.',
+    'Click the ⓘ next to Blackmagic RAW Player.', 'Turn on all three switches under Media Extensions.']) {
+    steps.append(Object.assign(document.createElement('li'), { textContent: text }));
+  }
+  // The steps stay open while the user follows them in System Settings.
+  dialogs.push({ title: 'Turn on Blackmagic RAW playback', content: [steps], yes: 'Open System Settings', no: 'Close', isSteps: true,
+    confirm: () => tellApp('open', { page: 'extension settings' }) });
+  nextDialog();
+}
 
 async function show(index) {
   now = Math.max(0, Math.min(index, data.clips.length - 1));
@@ -207,38 +243,58 @@ async function show(index) {
   [...$('#strip').children].forEach(blank);
   note('Preparing preview');
 
-  getStrip(clip).then(s => {
-    if (!current()) return;
-    paint($('#poster .cell'), s, 0);
-    [...$('#strip').children].forEach((cell, n) => paint(cell, s, n));
-  }).catch(() => {}).then(() => { if (current() && data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {}); });
+  showStrip(clip, current).then(() => { if (current() && data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {}); });
 
   playWhenReady(clip, current);
 }
 
-async function playWhenReady(clip, current, afterError = false) {
+async function showStrip(clip, current) {
+  try {
+    const s = await getStrip(clip);
+    if (!current()) return;
+    paint($('#poster .cell'), s, 0);
+    [...$('#strip').children].forEach((cell, n) => paint(cell, s, n));
+  } catch {} // The clip can be judged without them.
+}
+
+// It goes on after a failure that can end while the clip is on screen. The app calls checkAgain for some of them.
+async function playWhenReady(clip, current, playErrors = 0) {
   const want = data.clips.slice(now, now + 7).map(c => c.id).join(',');
+  let failedAt = 0, wasOffline = false;
   while (current() && view === 'review') {
     let preview;
     try { preview = await api('/api/previews?want=' + want); }
     catch (error) { if (current()) note(error.message); return; }
     if (!current()) return;
-    // A preview can disappear while it plays. If it is still there after an error, it cannot be read.
-    if (preview.state === 'ready' && afterError) return note('No playback: The preview could not be read.');
-    afterError = false;
+    const isOffline = preview.reason === 'offline';
+    if (wasOffline && !isOffline) showStrip(clip, current); // The old frames may say "Media Offline".
+    wasOffline = isOffline;
+    // A preview can disappear while it plays. If it is still there after two errors, it cannot be read.
+    if (preview.state === 'ready' && playErrors > 1) return noteFailure('other');
+    if (preview.state !== 'ready') playErrors = 0;
     if (preview.state === 'ready') {
       $('#video').onerror = () => {
         if (!current()) return;
         $('#poster').hidden = false;
         $('#progress').hidden = true;
         note('Preparing preview');
-        playWhenReady(clip, current, true);
+        playWhenReady(clip, current, playErrors + 1);
       };
+      if ($('#dialog').open && $('#dialog').dataset.steps) $('#dialog').close();
       return play(clip);
     }
-    if (preview.state === 'failed') return note('No playback: ' + preview.error);
-    await new Promise(r => setTimeout(r, 400));
+    if (preview.state === 'failed') {
+      noteFailure(preview.reason);
+      if (preview.reason === 'other') return;
+      failedAt = Date.now();
+    } else if (failedAt && Date.now() - failedAt > 2500) note('Preparing preview'); // A quick check leaves the line and its button in place.
+    await new Promise(r => setTimeout(r, preview.state === 'failed' ? 1000 : 400));
   }
+}
+
+// The app calls this when the user comes back to its window, maybe from System Settings. playWhenReady sees the result.
+function checkAgain() {
+  api('/api/previews/check', {}).catch(() => {}); // It is tried again at the next return.
 }
 
 // The app calls this from File > Delete Previews.
@@ -271,7 +327,7 @@ async function play(clip) {
 }
 function allowSound() {
   const video = $('#video');
-  if (soundOn && video.muted) { video.muted = false; if ($('#note').textContent === 'Press any key for sound') note(''); }
+  if (soundOn && video.muted) { video.muted = false; if ($('#note span').textContent === 'Press any key for sound') note(''); }
 }
 
 async function decide(value) {
@@ -321,19 +377,21 @@ function setView(next) {
 // Dialogs open one after another, in the order of the calls.
 let dialogs = [];
 function tell(title, lines, confirm, yes = 'Create timeline', no = 'Cancel', refuse) {
-  dialogs.push({ title, lines, confirm, yes, no, refuse });
+  const content = lines.map(text => Object.assign(document.createElement('p'), { textContent: text }));
+  dialogs.push({ title, content, confirm, yes, no, refuse });
   nextDialog();
 }
 function nextDialog() {
   const d = $('#dialog');
   if (d.open || !dialogs.length) return;
-  const { title, lines, confirm, yes, no, refuse } = dialogs.shift();
+  const { title, content, confirm, yes, no, refuse, isSteps } = dialogs.shift();
   d.querySelector('h2').textContent = title;
-  d.querySelector('div').replaceChildren(...lines.map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+  d.querySelector('div').replaceChildren(...content);
+  d.dataset.steps = isSteps ? 'yes' : '';
   $('#go').hidden = !confirm;
   $('#go').textContent = yes;
   $('#cancel').textContent = confirm ? no : 'Close';
-  $('#go').onclick = () => { d.close(); confirm(); };
+  $('#go').onclick = () => { if (!isSteps) d.close(); confirm(); };
   $('#cancel').onclick = () => { d.close(); refuse?.(); };
   d.showModal();
 }
@@ -486,6 +544,7 @@ $('#speed').onclick = () => {
   $('#speed').firstChild.data = previewSpeed + 'x';
   setRate();
 };
+$('#note button').addEventListener('click', e => e.stopPropagation()); // It must not also pause the video.
 $('#stage').onclick = () => { const v = $('#video'); v.paused ? v.play().catch(() => {}) : v.pause(); };
 document.addEventListener('pointerup', allowSound);
 document.addEventListener('keyup', allowSound);

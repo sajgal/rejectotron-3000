@@ -48,6 +48,9 @@ This was tested with a creation from 500 clips.
 - `DeleteTimelines` can delete the open timeline. Resolve then opens another one, not always the one that was open before.
 - `DeleteClips` with only the video item leaves its linked audio on the timeline.
 - `ImportMedia` returned `None` for `[{"FilePath": path}]`. A list of paths works.
+- `ExportThumbnails` still succeeds if the original file is missing. Some or all of the pictures then say "Media Offline". They were right again at once when the file was back.
+- `ExportThumbnails` fails for the whole sheet if the file is damaged.
+- While a project with a film is open, macOS may refuse to eject the drive of that film because it is in use.
 - `SetSpeed` with 200 percent halves the length of a clip that was just placed on the timeline.
 - Appending a clip over another one replaces the part that it covers.
 - Resolve imports the uncompressed QuickTime film that `write_film` makes, so tests need no ffmpeg.
