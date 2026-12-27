@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Run every test that needs no Resolve, in parts at the same time.
+
+Run: python3 test_all.py
+
+It finds each test_*.py by itself. Only test_resolve.py is left out, because it drives the one Resolve.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LEFT_OUT = {"test_all.py", "test_resolve.py"}
+PARTS_PER_FILE = 3  # Each part compiles the Swift programs of its cases again, so more parts save little.
+AT_ONCE = max(1, (os.cpu_count() or 1) * 3 // 4)  # Leaves a quarter of the processor cores free.
+LONGEST_PART = 300  # Seconds
+
+
+def case_ids(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from case_ids(test)
+        else:
+            yield test.id()
+
+
+def find_cases():
+    """File name -> the IDs of its cases."""
+    loader = unittest.TestLoader()
+    files = sorted(path for path in ROOT.glob("test_*.py") if path.name not in LEFT_OUT)
+    found = {path.name: list(case_ids(loader.loadTestsFromName(path.stem))) for path in files}
+    if loader.errors:
+        sys.exit("\n".join(loader.errors))
+    return found
+
+
+def run(part):
+    """How many cases ran, whether all of them passed, and the output."""
+    command = [sys.executable, "-m", "unittest", *part]
+    try:
+        done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=LONGEST_PART)
+    except subprocess.TimeoutExpired as error:
+        return 0, False, "%s\nStopped after %d seconds." % ((error.output or b"").decode(errors="replace"), LONGEST_PART)
+    output = done.stdout.decode(errors="replace")
+    count = re.findall(r"^Ran (\d+) tests? in ", output, re.MULTILINE)
+    return int(count[-1]) if count else 0, done.returncode == 0, output
+
+
+def main():
+    started = time.monotonic()
+    found = find_cases()
+    parts = [cases[n::PARTS_PER_FILE] for cases in found.values() for n in range(PARTS_PER_FILE)]
+    parts = [part for part in parts if part]
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        results = list(pool.map(run, parts))
+
+    failed = [(part, output) for part, (_, passed, output) in zip(parts, results) if not passed]
+    for part, output in failed:
+        print("FAILED PART: %s\n%s" % (" ".join(part), output))
+    for name, cases in found.items():
+        print("%s: %d cases" % (name, len(cases)))
+    ran, expected = sum(count for count, _, _ in results), sum(map(len, found.values()))
+    print("Ran %d of %d cases in %.1f seconds. %d of %d parts failed." % (ran, expected, time.monotonic() - started, len(failed), len(parts)))
+    if ran != expected:
+        print("The number of cases that ran is wrong.")
+    sys.exit(1 if failed or ran != expected or not expected else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ from test_resolve import write_film
 
 ROOT = Path(__file__).resolve().parent
 SECRET = "5e" * 32
+LONGEST_RUN = 30  # Seconds. A process that a test starts is stopped then, so a read from it always ends.
 TIMELINE = "11111111-aaaa-bbbb-cccc-222222222222"
 
 # A stand-in for Resolve. It has an empty original timeline and takes a second to create a clean one.
@@ -184,11 +186,24 @@ class ServerTest(unittest.TestCase):
             text=True,
         )
 
+        too_long = threading.Event()
+
+        def stop_at_limit():
+            too_long.set()
+            process.kill()
+
+        limit = threading.Timer(LONGEST_RUN, stop_at_limit)
+        limit.daemon = True
+        limit.start()
+
         def stop():
+            limit.cancel()
             process.kill()
             process.wait()
             for pipe in (process.stdin, process.stdout, process.stderr):
                 pipe.close()
+            if too_long.is_set():
+                self.fail("The process still ran after %d seconds, so the test stopped it: %s" % (LONGEST_RUN, process.args))
 
         self.addCleanup(stop)
         return process

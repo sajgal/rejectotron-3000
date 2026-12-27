@@ -80,6 +80,8 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 ## Tests
 
+`python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. It prints the output of each part that failed, and it fails if it ran fewer or more cases than the files have. You can also run each file alone.
+
 `python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
@@ -129,6 +131,8 @@ python3 test_resolve.py --reopen
 `--hold --other-project` shows what the app does when another project is opened. It opens a second project, "Rejectotron 3000 other test", first without a timeline, then with "Rejectotron check other", a timeline of 4 clips. Then it goes back to the test project, deletes the second project and waits for Control-C as usual. It prints each step with its time. A step lasts 20 seconds, or as long as you say: `--other-project 40`. The app shows "Open a timeline in Resolve" only after 10 seconds, so use more than that to see it. If the script is cut off, the next run deletes the second project. It goes by the saved ID, so it never deletes a project that it did not make, and it keeps one that holds anything else.
 
 To try your own footage, add `--film PATH` to `--hold`, once for each film. It opens one timeline with about 3 seconds of each, "Rejectotron check films", and only reads the files.
+
+To try a disconnected drive, put a film on a small disk image and eject that, because Resolve keeps the films of an open project in use and macOS may then refuse to eject their drive. Bring the app to the front before you time anything, because macOS slows the page down while the window is hidden. macOS asks about access to a drive again after each build, because the app then has a new signature.
 
 A test build can show the screens for a missing or old Resolve without a change to the real one. Write `not installed` or a version such as `21.1` into a file, and start the app with its path. Empty the file to go back to the real Resolve:
 

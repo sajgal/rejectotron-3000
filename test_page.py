@@ -290,40 +290,51 @@ class PageTest(test_server.ServerTest):
         self.wait_until_it_plays()
         self.wait_until(lambda: frame() != offline, "The still frames are the ones of the missing file")
 
-    def test_what_the_user_fixes_in_macos_plays_after_the_return_to_the_window(self):
-        settings = "x-apple.systempreferences:com.apple."
-        cases = (
-            (3, "macOS blocks access to this footage. Turn on Rejectotron 3000 under Files & Folders.", "Open System Settings",
-             settings + "preference.security?Privacy_FilesAndFolders"),
-            (5, "Install Blackmagic RAW Player to play this clip.", "Open the download page",
-             "https://www.blackmagicdesign.com/products/blackmagicraw"),
-            (4, "Blackmagic RAW playback is turned off on this Mac.", "Show Me How", settings + "LoginItems-Settings.extension"),
+    def check_fix_in_macos(self, code, line, button, address, steps=None):
+        """The clip fails with this exit code and shows this line and button. Once the cause is gone, it plays after the return."""
+        self.film.write_text("code %d" % code)
+        self.show_clip("one", 0)
+        self.wait_for_note(line, button)
+        self.js("$('#note button').click()")
+        if steps:
+            self.assertEqual(self.dialog(), steps)
+            self.js("$('#go').click()")
+            self.assertIsNotNone(self.dialog(), "The steps are gone while the user needs them")
+        self.wait_until(lambda: self.tell("opened") == [address], "The page was not opened")
+        shutil.copy(self.real_film, self.film)
+        self.js("await new Promise(done => setTimeout(done, 1200))")
+        self.assertEqual(self.note(), [line, button])
+        self.tell("return")
+        self.wait_until_it_plays()
+        self.assertIsNone(self.dialog())
+        self.js("await deletePreviews()")
+        self.wait_until_it_plays()  # With a new preview.
+
+    def test_clip_plays_after_the_user_turns_on_access(self):
+        self.check_fix_in_macos(
+            3, "macOS blocks access to this footage. Turn on Rejectotron 3000 under Files & Folders.", "Open System Settings",
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
         )
-        for code, line, button, address in cases:
-            with self.subTest(line):
-                self.film.write_text("code %d" % code)
-                self.show_clip("one", 0)
-                self.wait_for_note(line, button)
-                self.js("$('#note button').click()")
-                if code == 4:
-                    self.assertEqual(self.dialog(), [
-                        "Turn on Blackmagic RAW playback",
-                        "Go to General > Login Items & Extensions and scroll down to Extensions.",
-                        "Click the ⓘ next to Blackmagic RAW Player.",
-                        "Turn on all three switches under Media Extensions.",
-                        "Close",
-                        "Open System Settings",
-                    ])
-                    self.js("$('#go').click()")
-                    self.assertIsNotNone(self.dialog(), "The steps are gone while the user needs them")
-                self.wait_until(lambda: self.tell("opened")[-1:] == [address], "The page was not opened")
-                shutil.copy(self.real_film, self.film)
-                self.js("await new Promise(done => setTimeout(done, 1200))")
-                self.assertEqual(self.note(), [line, button])
-                self.tell("return")
-                self.wait_until_it_plays()
-                self.assertIsNone(self.dialog())
-                self.js("await deletePreviews()")
+
+    def test_clip_plays_after_the_user_turns_on_blackmagic_raw(self):
+        self.check_fix_in_macos(
+            4, "Blackmagic RAW playback is turned off on this Mac.", "Show Me How",
+            "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+            steps=[
+                "Turn on Blackmagic RAW playback",
+                "Go to General > Login Items & Extensions and scroll down to Extensions.",
+                "Click the ⓘ next to Blackmagic RAW Player.",
+                "Turn on all three switches under Media Extensions.",
+                "Close",
+                "Open System Settings",
+            ],
+        )
+
+    def test_clip_plays_after_the_user_installs_blackmagic_raw_player(self):
+        self.check_fix_in_macos(
+            5, "Install Blackmagic RAW Player to play this clip.", "Open the download page",
+            "https://www.blackmagicdesign.com/products/blackmagicraw",
+        )
 
     def test_steps_close_when_the_clip_fails_for_another_reason(self):
         self.film.write_text("code 4")
