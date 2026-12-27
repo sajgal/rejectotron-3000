@@ -17,7 +17,7 @@ A new, numbered version of the **Original timeline** that holds its **Selected**
 _Avoid_: Selects timeline, copy, export
 
 **Decision**:
-The yes or no given to one **Clip**.
+The yes or no given to one **Clip**. Texts for users may call it an answer.
 _Avoid_: Rating, vote
 
 **Selected**:
