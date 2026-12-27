@@ -9,6 +9,12 @@
         "mkdir -p build/try && cp select_tool.py resolve_ops.py index.html build/try/ && exec /usr/bin/python3 -B build/try/select_tool.py --no-open --port 8766"
       ],
       "port": 8766
+    },
+    {
+      "name": "website",
+      "runtimeExecutable": "/usr/bin/python3",
+      "runtimeArgs": ["-m", "http.server", "8767", "--bind", "localhost", "--directory", "website"],
+      "port": 8767
     }
   ]
 }

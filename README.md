@@ -66,7 +66,7 @@ The app installs only updates that are signed with one private key. Its public k
 
 On another Mac, `generate_keys --account rejectotron-3000 -f FILE` puts the key from that copy into the Keychain.
 
-**Build a release.** Set the version in `mac/Info.plist`, both `CFBundleShortVersionString` and `CFBundleVersion`. `mac/build.sh --release` then makes `Rejectotron-3000.dmg` and the signed `appcast.xml` next to it. macOS asks whether `sign_update` may use the key. Both files belong in the same GitHub release, unchanged. Until the first release is public, "Check for Updates" in a release build shows an error, and the daily check shows nothing.
+**Build a release.** Set the version in `mac/Info.plist`, both `CFBundleShortVersionString` and `CFBundleVersion`, and on the download button in `website/index.html`. `mac/build.sh --release` then makes `Rejectotron-3000.dmg` and the signed `appcast.xml` next to it. macOS asks whether `sign_update` may use the key. Both files belong in the same GitHub release, unchanged. Until the first release is public, "Check for Updates" in a release build shows an error, and the daily check shows nothing.
 
 **Try an update.** A test build never looks for updates, unless you give it an address on this Mac. Make a key for trials in a temporary folder, build and install the old version, then build the new one and serve it:
 
@@ -167,6 +167,38 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 - The moving preview is made from the original file and has no grade. The frame strip comes from Resolve and has the grade.
 - Previews take up to 5 GB, and the oldest are deleted first. The terminal script keeps them in `data/previews`. You can delete that folder at any time.
 
+## Website
+
+`website/` holds the one page for https://sajgal.github.io/rejectotron-3000. Open `website/index.html` to see it. It has no scripts and loads nothing from other addresses. `website/icon.svg` is a copy of `mac/icon.svg`.
+
+**Add the pictures.** The page has two empty places. Both pictures are PNG files, 1424 pixels wide, which is twice the width of the column. The height is free.
+
+| File | What it shows |
+| --- | --- |
+| `website/app-window.png` | The whole app window with a clip playing, without recognisable people, clients or project names |
+| `website/open-anyway.png` | The Open Anyway button in System Settings > Privacy & Security, cut close around it so it is readable on a phone |
+
+1. Press Command-Shift-4, then Space, and click the window with Option held down. Option leaves out the shadow. For the second picture, press only Command-Shift-4 and drag around the button.
+2. Make each picture 1424 pixels wide. Replace `SCREENSHOT` with its file, and use `website/open-anyway.png` for the second one:
+
+   ```bash
+   sips --resampleWidth 1424 SCREENSHOT --out website/app-window.png
+   ```
+
+   This prints the heights:
+
+   ```bash
+   sips -g pixelHeight website/*.png
+   ```
+
+3. In `website/index.html`, replace each `<div class="shot ...">` with the `<img>` line from the comment above it. Write the height in place of `HEIGHT`, and delete the comment.
+
+**Publish.** `.github/workflows/publish-website.yml` publishes `website/` and nothing else. It starts only by hand, never after a push. GitHub's free plan needs a public repository for this.
+
+1. Once: on GitHub, open Settings > Pages and set Source to "GitHub Actions". Do not choose "Deploy from a branch", because that can publish `docs/`.
+2. Open Actions > Publish website, click "Run workflow" and choose `main`. GitHub shows the workflow there once it is on `main`.
+3. After each release, run it again, so the download button names the new version.
+
 ## Tests
 
 `python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. It prints the output of each part that failed, and it fails if it ran fewer or more cases than the files have. You can also run each file alone.
@@ -180,6 +212,8 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 `python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It checks that no build leaves a disk image attached. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
 
 `python3 test_update.py` builds two test versions and lets Sparkle update the first one from an address on this Mac. It checks that the update installs with a valid signature, and that three updates with a wrong signature are refused. You see no window. It does not start the app and does not need Resolve.
+
+`python3 test_website.py` checks that the website loads nothing from another address, that its files exist, and that the download button has the version from `mac/Info.plist`. It also checks that the workflow starts only by hand and publishes only `website/`. It does not need Resolve or internet.
 
 ### After a Resolve update
 

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rejectotron 3000: go through your DaVinci Resolve clips, keep the good ones</title>
+<meta name="description" content="A free Mac app for DaVinci Resolve Studio. Say yes or no to each clip on a timeline, then create a new timeline without the rejected ones.">
+<link rel="icon" href="icon.svg">
+<style>
+:root { --bg:#161616; --panel:#202020; --line:#343434; --text:#e8e8e8; --dim:#a8a8a8; --yes:#5fbf7a; --no:#d9695f; }
+* { box-sizing: border-box; } html { color-scheme: dark; }
+body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 -apple-system, system-ui, sans-serif; }
+main, footer { max-width: 760px; margin: 0 auto; padding: 0 24px; }
+header { text-align:center; padding: 72px 24px 40px; max-width: 760px; margin: 0 auto; }
+header img { width:136px; height:136px; } h1 { font-size: clamp(34px,7vw,52px); line-height:1.1; margin: 16px 0 12px; letter-spacing:-.02em; }
+.lead { font-size:20px; color:var(--dim); margin:0 auto 28px; max-width: 34em; text-wrap: balance; }
+.button { display:inline-block; background:var(--yes); color:#0c1a10; font-weight:650; text-decoration:none; padding:14px 28px; border-radius:10px; }
+.button:hover { filter:brightness(1.1); } :focus-visible { outline:3px solid #f2f2f2; outline-offset:3px; }
+.small { color:var(--dim); font-size:15px; margin-top:14px; text-wrap:balance; }
+h2 { font-size:26px; line-height:1.25; margin:56px 0 12px; } h3 { font-size:18px; margin:28px 0 4px; } a { color:#8fd6a3; }
+.shot { border:1px dashed #555; border-radius:12px; background:var(--panel); color:var(--dim); display:grid; place-items:center; text-align:center; padding:24px; margin:20px 0; }
+main img { display:block; width:100%; height:auto; border-radius:12px; margin:20px 0; }
+.wide { aspect-ratio: 16/10; } .low { aspect-ratio: 16/5; }
+ol, ul { padding-left: 24px; } li { margin: 6px 0; } kbd { font:600 14px ui-monospace, monospace; background:var(--panel); border:1px solid var(--line); border-radius:5px; padding:2px 7px; }
+.note { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:4px 20px; margin:20px 0; }
+footer { border-top:1px solid var(--line); margin-top:72px; padding-top:24px; padding-bottom:64px; color:var(--dim); font-size:15px; }
+</style></head><body>
+<header><img src="icon.svg" alt=""><h1>Rejectotron 3000</h1>
+<p class="lead">Say yes or no to each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.</p>
+<a class="button" href="https://github.com/sajgal/rejectotron-3000/releases/latest/download/Rejectotron-3000.dmg">Download the beta, 0.9</a>
+<p class="small">Free. Needs DaVinci Resolve Studio 21.2.2 or later, macOS 15 or later, and a Mac with Apple silicon.<br>It does not work with the free version of Resolve.</p></header>
+<main>
+<!-- README.md, "Website", says how to take both pictures. Then this line replaces the empty place:
+<img src="app-window.png" width="1424" height="HEIGHT" alt="The app window with a clip playing. Below it are six still frames and the buttons No and Yes.">
+-->
+<div class="shot wide">Picture of the app window with a clip playing</div>
+
+<h2>How it works</h2>
+<ol><li>Open your timeline in Resolve, then open Rejectotron 3000. Your clips appear by themselves.</li>
+<li>Each clip plays with sound. Press <kbd>1</kbd> for no or <kbd>2</kbd> for yes, and the next clip starts. Press <kbd>→</kbd> to skip.</li>
+<li>Click "Create clean timeline". You get a copy of your timeline without the rejected clips and without gaps.</li></ol>
+<p>Your original timeline never changes. The clips you keep have the same grades, effects, speed and sound as before. The app checks this, and deletes the new timeline if anything differs.</p>
+
+<h2 id="install">Install</h2>
+<ol><li>Open the downloaded file and drag Rejectotron 3000 to Applications.</li>
+<li>Open the app. macOS blocks it the first time. Close the message.</li>
+<li>Open System Settings &gt; Privacy &amp; Security and scroll down. Click Open Anyway, then confirm with Touch ID or your password.</li></ol>
+<!-- This line replaces the empty place:
+<img src="open-anyway.png" width="1424" height="HEIGHT" alt="Privacy &amp; Security in System Settings, with the button Open Anyway next to the message about Rejectotron 3000.">
+-->
+<div class="shot low">Picture of the Open Anyway button in System Settings</div>
+<p>macOS blocks the app because it is not notarized by Apple, which needs a paid developer account. You do this once. Updates install inside the app and are not blocked. The <a href="https://github.com/sajgal/rejectotron-3000">source code</a> is public.</p>
+<h3>Let Resolve accept the app</h3>
+<p>In Resolve, open Preferences &gt; System &gt; General and set "External scripting using" to Local.</p>
+<h3>Let the app read your footage</h3>
+<p>macOS asks for access when your footage is on an external drive. Click Allow. macOS asks again after every update.</p>
+<h3>Blackmagic RAW</h3>
+<p>These clips play after you install Blackmagic RAW Player and turn on its extensions in System Settings. The app shows you how when it finds such a clip.</p>
+
+<h2>Good to know</h2>
+<ul><li>Only clips on the first video track are judged.</li>
+<li>Music, voice-over, titles, transitions and timeline markers are left out of the new timeline.</li>
+<li>Gaps you left on purpose are closed too.</li>
+<li>The playing clip has no grade. The six still frames below it do.</li>
+<li>MXF files do not play. You can still decide from their still frames.</li></ul>
+
+<h2>This is a beta</h2>
+<p>It was tested on one Mac: an M2 with macOS 27 and Resolve Studio 21.2.2, with Panasonic, DJI, ProRes 422 and Blackmagic RAW footage. Other Macs, macOS versions and cameras may have problems.</p>
+<div class="note"><p><strong>Found a problem?</strong> In the app, choose Help &gt; Report a Problem. If the app does not open, <a href="https://github.com/sajgal/rejectotron-3000/issues/new/choose">report it on GitHub</a>. You need a GitHub account, and reports are public, so leave out client and project names.</p></div>
+
+<h2>Privacy</h2>
+<p>The app works on your Mac. Your footage and decisions are not sent anywhere. Once a day it asks GitHub whether there is a new version. You can turn that off.</p>
+</main>
+<footer>Rejectotron 3000 works with DaVinci Resolve Studio. It is an independent app, not affiliated with or endorsed by Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design.<br><br>
+<a href="https://github.com/sajgal/rejectotron-3000">Source code</a>, MIT licence. Made by Matej Sajgal.</footer>
+</body></html>
