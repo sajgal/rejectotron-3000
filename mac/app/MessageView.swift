@@ -3,6 +3,7 @@ import SwiftUI
 /// A message in place of the clips, in the colors of the page.
 struct MessageView: View {
     let message: Message
+    let canClick: Bool
     let onClick: (Message.Button) -> Void
 
     private let light = Color(white: 0xe8 / 255)
@@ -25,6 +26,7 @@ struct MessageView: View {
             if let button = message.button {
                 Button(button.rawValue) { onClick(button) }
                     .buttonStyle(MainButtonStyle(background: light))
+                    .disabled(!canClick)
                     .padding(.vertical, 10)
             }
             if let ending = message.ending { secondary(ending) }
@@ -45,6 +47,7 @@ struct MessageView: View {
 
 private struct MainButtonStyle: ButtonStyle {
     let background: Color
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -53,6 +56,7 @@ private struct MainButtonStyle: ButtonStyle {
             .padding(.horizontal, 18)
             .padding(.vertical, 8)
             .background(background.opacity(configuration.isPressed ? 0.8 : 1), in: .rect(cornerRadius: 6))
+            .opacity(isEnabled ? 1 : 0.4)
             .contentShape(.rect)
     }
 }

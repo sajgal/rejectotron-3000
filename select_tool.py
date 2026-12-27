@@ -371,14 +371,16 @@ def unfinished_to_ask_about(project):
         return []
 
 
-def resolve_state(timelines):
+def resolve_state(timelines, process=None):
     """The state of Resolve and of one timeline, for the check that the app makes every 2 seconds.
 
     "Timelines" is project ID -> the ID of the timeline that the app remembers in that project. The answer is about the one of
     the open project. It says that this timeline was deleted, or which list of clips it has. It says neither if the app remembers
     none there or if Resolve is changing it at this moment.
+    "Process" is the ID of the running Resolve. For each one, this checks once that it has every function that the code uses.
     """
     with ops.LOCK:
+        ops.function_check.start(process)
         state = ops.connection_state()
     timeline_id = timelines.get(state.get("project"))
     if not timeline_id:
@@ -395,10 +397,13 @@ def resolve_state(timelines):
                 return {**state, "timeline": timeline_id, "deleted": True} if deleted else state
             if state["state"] != "ready":
                 return state
+            ops.function_check.require_on_timeline(timeline)
             judged, base = ops.judged_items(timeline), ops.timeline_base(timeline)
         found = in_turns(judged, lambda item: ops.clip_place(item, base))
     except ops.NotConnected:
         return {"state": "not connected"}
+    except ops.FunctionMissing:
+        return {"state": "function missing"}
     except ops.ResolveError:
         return state
     except TypeError as error:
@@ -582,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/resolve":
             # Such as "<project ID>:<timeline ID>,<project ID>:<timeline ID>". PythonServer.swift writes it.
             pairs = filter(None, query.get("timelines", "").split(","))
-            self.reply(resolve_state(dict(pair.split(":") for pair in pairs)))
+            self.reply(resolve_state(dict(pair.split(":") for pair in pairs), query.get("process")))
         elif url.path == "/api/session":
             self.reply(session(query.get("timeline"), query.get("project")))
         elif url.path == "/api/clips":

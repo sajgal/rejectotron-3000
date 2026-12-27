@@ -1,6 +1,7 @@
 import Foundation
 
-/// Starts Python, and lets it start again after it stopped by itself, up to 3 times in 5 minutes.
+/// Starts Python, and lets it start again after it stopped by itself, up to 3 times in 5 minutes. Another version of Resolve
+/// brings another Python, so that one starts in any case.
 @MainActor final class PythonKeeper {
     static let mostRestarts = 3
     static let restartSpan: TimeInterval = 5 * 60
@@ -16,11 +17,17 @@ import Foundation
     private(set) var server: PythonServer?
     /// Python stopped too often, so it starts again only after tryAgain().
     private(set) var hasGivenUp = false
+    /// The version of Resolve whose Python was started last. Nil until the first start.
+    private(set) var resolveVersion: String?
+    /// Whether Python was ready at least once with this version of Resolve.
+    private(set) var wasReady = false
     private var hasStopped = false
     private var restarts: [TimeInterval] = []
 
-    /// Starts Python if it does not run.
-    func start(_ files: () throws -> PythonFiles) {
+    /// Starts Python if it does not run, or if it is the one of another version of Resolve.
+    func start(resolveVersion version: String, _ files: () throws -> PythonFiles) {
+        if let resolveVersion, resolveVersion != version { leaveOldVersion() }
+        resolveVersion = version
         guard server == nil, !hasGivenUp else { return }
         if hasStopped { restarts.append(now()) }
         let server = PythonServer()
@@ -28,6 +35,7 @@ import Foundation
         // A server that has stopped may still report something. That must not change what the new one shows.
         server.onReady = { [weak self, weak server] in
             guard let self, self.server === server else { return }
+            wasReady = true
             onReady?($0)
         }
         server.onStop = { [weak self, weak server] in
@@ -51,10 +59,19 @@ import Foundation
     }
 
     /// Nil if Python does not run, gave no answer or has stopped since.
-    func askAboutResolve(timelines: [String: String]) async -> ResolveAnswer? {
+    func askAboutResolve(timelines: [String: String], process: pid_t) async -> ResolveAnswer? {
         let asked = server
-        let answer = await asked?.askAboutResolve(timelines: timelines)
+        let answer = await asked?.askAboutResolve(timelines: timelines, process: process)
         return asked === server ? answer : nil
+    }
+
+    private func leaveOldVersion() {
+        testLog("python: Resolve has another version")
+        server?.stop()
+        server = nil
+        wasReady = false
+        tryAgain()
+        onStop?()
     }
 
     private func stopped() {

@@ -39,9 +39,9 @@ import Foundation
     }
 
     /// Asks Python about Resolve, and starts it first if it does not run. Nil if there is no answer yet.
-    func ask(_ files: () throws -> PythonFiles) async -> ResolveAnswer? {
-        python.start(files)
-        guard let answer = await python.askAboutResolve(timelines: page.timelines), !page.isOutdated(answer) else { return nil }
+    func ask(_ resolve: ResolveCopy, _ files: () throws -> PythonFiles) async -> ResolveAnswer? {
+        python.start(resolveVersion: resolve.version, files)
+        guard let answer = await python.askAboutResolve(timelines: page.timelines, process: resolve.process), !page.isOutdated(answer) else { return nil }
         return answer
     }
 
@@ -79,8 +79,15 @@ import Foundation
         onCreating?(state == .started)
     }
 
+    /// The message after Python stopped too often. If it was never ready with a version that nobody has tested, that is the reason.
+    private var givenUp: Message? {
+        guard python.hasGivenUp else { return nil }
+        if let version = python.resolveVersion, !python.wasReady, ResolveCheck.isUntested(version) { return .incompatible(version: version) }
+        return .stoppedWorking
+    }
+
     private func update() {
-        let message = quitting.isWaiting ? .finishing : page.explain(python.hasGivenUp ? .stoppedWorking : lastCase?.message)
+        let message = quitting.isWaiting ? .finishing : page.explain(givenUp ?? lastCase?.message)
         guard message != self.message else { return }
         self.message = message
         onChange?(message)

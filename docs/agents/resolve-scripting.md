@@ -8,8 +8,8 @@ To try something, write a file and run it with `python3 test_resolve.py --try FI
 
 ## Functions
 
-- A function that does not exist gives `None`, and `hasattr` still says `True`. Look for the name in `dir(object)`, as `missing_functions` in `resolve_ops.py` does.
-- Add every Resolve function that the code starts to use to `REQUIRED_FUNCTIONS` in `resolve_ops.py`. A check in `test_resolve.py` fails if a name is missing. It compares names only, so make sure yourself that the name is under the right kind of object.
+- A function that does not exist gives `None`, and `hasattr` still says `True`. Look for the name in `dir(object)`, as `missing_functions` in `resolve_ops.py` does. `dir()` of `None` has no name that starts with a capital letter. `dir()` takes 3 to 11 milliseconds for each object.
+- Add every Resolve function that the code starts to use to `REQUIRED_FUNCTIONS` in `resolve_ops.py`. The app shows "does not work with Resolve ... yet" if Resolve lacks one of them. A case in `test_server.py` fails if a name is missing. It compares names only, so make sure yourself that the name is under the right kind of object.
 
 ## Switching projects
 

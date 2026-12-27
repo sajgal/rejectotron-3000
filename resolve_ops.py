@@ -10,7 +10,8 @@ LOCK = threading.RLock()
 
 
 # Every Resolve function that this file and select_tool.py use, by the kind of object that has it.
-# test_resolve.py fails if the code uses a function that is not listed here.
+# test_server.py fails if the code uses a function that is not listed here. The app checks that Resolve has them all, and
+# test_resolve.py does too.
 REQUIRED_FUNCTIONS = {
     "Resolve": ["GetProjectManager", "IsStudio"],
     "ProjectManager": ["GetCurrentProject"],
@@ -90,6 +91,12 @@ class NoSuchTimeline(ResolveError):
     pass
 
 
+class FunctionMissing(ResolveError):
+    def __init__(self, kind, names):
+        super().__init__("This version of Resolve does not have: %s" % ", ".join("%s.%s" % (kind, name) for name in names))
+        self.names = names
+
+
 class HalfEdited(ResolveError):
     def __init__(self):
         super().__init__("The timeline is being edited in Resolve. Try again.")
@@ -103,6 +110,57 @@ def is_from_stopped_resolve(error):
 def missing_functions(kind, thing):
     """Names from REQUIRED_FUNCTIONS that this object does not have. hasattr says True for any name, so ask dir()."""
     return sorted(set(REQUIRED_FUNCTIONS[kind]) - set(dir(thing)))
+
+
+class FunctionCheck:
+    """Whether the running Resolve has every function in REQUIRED_FUNCTIONS. This is for the app only.
+
+    dir() takes 3 to 11 milliseconds for each object, so each kind is looked at once for each running copy of Resolve. A kind
+    that lacks a function is looked at again each time, so a wrong answer does not stay.
+    """
+
+    def __init__(self):
+        self.process = None
+        self.complete = set()  # The kinds that have every function.
+
+    def start(self, process):
+        """Call this first, with anything that differs for another running copy of Resolve."""
+        if process != self.process:
+            self.process, self.complete = process, set()
+
+    def require(self, kind, thing):
+        """Raise FunctionMissing if this object lacks a function."""
+        if kind in self.complete:
+            return
+        names = dir(thing)
+        if not any(name[0].isupper() for name in names):
+            return  # Not an object of a Resolve that answers, such as None. It says nothing about the version.
+        missing = sorted(set(REQUIRED_FUNCTIONS[kind]).difference(names))
+        if missing:
+            raise FunctionMissing(kind, missing)
+        self.complete.add(kind)
+
+    def require_on_timeline(self, timeline):
+        """The same for the timeline and its first clip. Without a clip, the kinds that need one wait for a later call."""
+        if len(self.complete) == len(REQUIRED_FUNCTIONS):
+            return
+        self.require("Timeline", timeline)
+        items = timeline.GetItemListInTrack("video", 1) if timeline.GetTrackCount("video") else None
+        for item in items or []:
+            try:
+                self.require("TimelineItem", item)
+            except FunctionMissing as error:
+                if "GetType" not in error.names and item.GetType() != "video":
+                    continue  # Only a clip says for sure what a clip has.
+                raise
+            media = item.GetType() == "video" and item.GetMediaPoolItem()
+            if media:
+                self.require("MediaPoolItem", media)
+                self.require("Graph", item.GetNodeGraph())
+                return
+
+
+function_check = FunctionCheck()
 
 
 def connect():
@@ -121,17 +179,31 @@ def get_project():
 
 
 def connection_state():
-    """Whether Resolve can be reached and has a timeline open, for the check that the app makes every 2 seconds."""
+    """Whether Resolve can be reached and has a timeline open, for the check that the app makes every 2 seconds.
+
+    It looks at the functions of each object before it calls one, because a call to a missing function raises the same error as
+    a Resolve that has stopped.
+    """
     try:
         resolve = connect()
         if not resolve:
             return {"state": "not connected"}
+        function_check.require("Resolve", resolve)
         if not resolve.IsStudio():
             return {"state": "not studio"}
-        project = resolve.GetProjectManager().GetCurrentProject()
+        manager = resolve.GetProjectManager()
+        function_check.require("ProjectManager", manager)
+        project = manager.GetCurrentProject()
         if not project:
             return {"state": "no timeline"}
-        return {"state": "ready" if project.GetCurrentTimeline() else "no timeline", "project": project.GetUniqueId()}
+        function_check.require("Project", project)
+        function_check.require("MediaPool", project.GetMediaPool())
+        timeline = project.GetCurrentTimeline()
+        if timeline:
+            function_check.require_on_timeline(timeline)
+        return {"state": "ready" if timeline else "no timeline", "project": project.GetUniqueId()}
+    except FunctionMissing:
+        return {"state": "function missing"}
     except TypeError as error:
         if is_from_stopped_resolve(error):
             return {"state": "not connected"}

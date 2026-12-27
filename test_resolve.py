@@ -6,10 +6,8 @@ Run: python3 test_resolve.py
 Add a check by writing a function with @check. It gets a Bench and fails by raising, usually through expect().
 """
 import argparse
-import ast
 import json
 import math
-import re
 import signal
 import statistics
 import struct
@@ -93,22 +91,6 @@ def saved_ids():
 
 
 # --- Checks ---------------------------------------------------------------
-
-
-@check("Every Resolve function in the code is on the list of required functions")
-def list_is_complete(bench):
-    """This compares names only. It cannot see that a listed name is also needed on another kind of object."""
-    used = set()
-    for module in (ops, select_tool):
-        tree = ast.parse(Path(module.__file__).read_text())
-        imported = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and re.match(r"[A-Z][a-z]", node.attr):
-                if not (isinstance(node.value, ast.Name) and node.value.id in imported):
-                    used.add(node.attr)
-    listed = {name for names in ops.REQUIRED_FUNCTIONS.values() for name in names}
-    expect("Used in the code but not on the list", sorted(used - listed), [])
-    expect("On the list but not used in the code", sorted(listed - used), [])
 
 
 @check("Resolve has every required function")

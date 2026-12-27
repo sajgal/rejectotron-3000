@@ -8,8 +8,8 @@ import AppKit
     var onCase: ((ResolveCase) -> Void)?
     /// Called after every check that has read the remembered timeline of the open project, with the ID of the timeline and of its list of clips.
     var onList: ((_ timeline: String, _ listId: String) -> Void)?
-    /// Asks Python for its connection. Called only while Resolve runs, with the copy that runs.
-    var ask: ((_ resolve: URL) async -> ResolveAnswer?)?
+    /// Asks Python for its connection. Called only while Resolve runs, with the copy that runs and where it is.
+    var ask: ((_ resolve: ResolveCopy, _ url: URL) async -> ResolveAnswer?)?
 
     /// True while a clean timeline is being created. No check runs then.
     var isPaused = false {
@@ -44,10 +44,12 @@ import AppKit
         let resolve = findRunning()
         decide(answer: nil)
         // An answer can take seconds. The next checks still look at the app itself meanwhile.
-        guard let resolve, let url = resolve.bundleURL, !isAsking, !needsAnotherResolve, let ask else { return }
+        // Python is not started for a version that is too old.
+        guard let resolve, let url = resolve.bundleURL, !isAsking, let version = installedVersion(), !ResolveCheck.isTooOld(version),
+              let ask else { return }
         isAsking = true
         Task {
-            let answer = await ask(url)
+            let answer = await ask(ResolveCopy(process: resolve.processIdentifier, version: version), url)
             isAsking = false
             if asksAgain {
                 asksAgain = false
@@ -94,12 +96,6 @@ import AppKit
     private func decide(answer: ResolveAnswer?) {
         let process = findRunning().map { ResolveProcess(id: $0.processIdentifier, age: age(of: $0)) }
         if let found = check.next(version: installedVersion(), process: process, answer: answer, now: Self.now) { onCase?(found) }
-    }
-
-    /// Whether Resolve is missing or too old. Python is not started then.
-    private var needsAnotherResolve: Bool {
-        guard let version = installedVersion() else { return true }
-        return ResolveCheck.isTooOld(version)
     }
 
     /// Seconds of a clock that stops while the Mac sleeps, so a gap does not grow then.

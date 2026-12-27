@@ -41,7 +41,7 @@ import SwiftUI
         page.onOpen = { NSWorkspace.shared.open($0) }
         screen.onAsk = { [weak self] in self?.watcher.askNow() }
         // Python starts here, because it comes with Resolve and may start only while Resolve runs.
-        watcher.ask = { [weak self] resolve in await self?.screen.ask { try PythonFiles(resolve: resolve) } }
+        watcher.ask = { [weak self] resolve, url in await self?.screen.ask(resolve) { try PythonFiles(resolve: url) } }
         watcher.onCase = { [weak self] in self?.screen.show($0) }
         watcher.onList = { [weak self] in self?.page.compare(timeline: $0, listId: $1) }
         watcher.start()
@@ -111,7 +111,9 @@ import SwiftUI
     /// Shows a message in place of the page, or the page if there is none.
     private func show(message: Message?) {
         if let message {
-            window.contentView = NSHostingView(rootView: MessageView(message: message) { [weak self] in self?.clicked($0) })
+            // A test build without an update address cannot check. The menu item is gray then too.
+            let canClick = message.button != .checkForUpdates || updates.hasAddress
+            window.contentView = NSHostingView(rootView: MessageView(message: message, canClick: canClick) { [weak self] in self?.clicked($0) })
         } else {
             window.contentView = page.web
             window.makeFirstResponder(page.web)
@@ -125,6 +127,7 @@ import SwiftUI
         case .showResolve: watcher.showResolve()
         case .showOpenTimeline: if screen.showOpenTimeline() { watcher.lookForOpenTimeline() }
         case .tryAgain: screen.tryAgain()
+        case .checkForUpdates: updates.check()
         }
     }
 

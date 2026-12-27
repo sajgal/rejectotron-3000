@@ -89,14 +89,19 @@ extension PythonFiles {
         }
     }
 
+    /// Lets Python end, after it has finished what must not stop halfway.
+    func stop() {
+        try? input.fileHandleForWriting.close()
+    }
+
     /// Whether Python can reach Resolve, and whether the remembered timeline of the open project was deleted or which clips it
-    /// has. Nil if Python gave no answer. The timelines are by the ID of their project. This can take seconds, because a call to
-    /// Resolve can.
-    func askAboutResolve(timelines: [String: String]) async -> ResolveAnswer? {
+    /// has. Nil if Python gave no answer. The timelines are by the ID of their project, and the process is the running Resolve. This
+    /// can take seconds, because a call to Resolve can.
+    func askAboutResolve(timelines: [String: String], process: pid_t) async -> ResolveAnswer? {
         guard let address else { return nil }
         var url = URL(string: "http://localhost:\(address.port)/api/resolve")!
         let pairs = timelines.map { "\($0):\($1)" }.joined(separator: ",")
-        url.append(queryItems: [URLQueryItem(name: "timelines", value: pairs)])
+        url.append(queryItems: [URLQueryItem(name: "timelines", value: pairs), URLQueryItem(name: "process", value: String(process))])
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false // The session would replace the cookie with its own.
         request.setValue("secret=\(address.secret)", forHTTPHeaderField: "Cookie")

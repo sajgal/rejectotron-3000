@@ -5,9 +5,11 @@ It also compiles and tries the two parts of the app that work without a window: 
 
 Run: python3 test_server.py
 """
+import ast
 import http.client
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -21,6 +23,7 @@ import time
 import unittest
 from pathlib import Path
 
+import resolve_ops
 from test_resolve import write_film
 
 ROOT = Path(__file__).resolve().parent
@@ -92,6 +95,8 @@ def judged_items(timeline):
 def connection_state():
     return {"state": "ready", "project": Project().GetUniqueId()}
 
+function_check.require_on_timeline = lambda timeline: None
+
 def timeline_base(timeline):
     return None
 
@@ -118,27 +123,61 @@ def other_items_count(everything, judged, each):
     return 0
 """
 
+# The objects of the two stand-ins below are like the ones of Resolve. dir() lists the functions of their kind. Any other name
+# gives None, although hasattr says True. Each line of the file "missing" is a function that this Resolve does not have, such as
+# "Timeline.MoveItems". Each look at the functions of an object adds its kind to the file "looks".
+RESOLVE_OBJECT = """
+import pathlib, resolve_ops
+FOLDER = pathlib.Path(__file__).parent.parent
+
+def missing(kind):
+    path = FOLDER / "missing"
+    names = path.read_text().split() if path.exists() else []
+    return {name.split(".")[1] for name in names if name.startswith(kind + ".")}
+
+class Object:
+    def __getattribute__(self, name):
+        own = object.__getattribute__
+        return None if name[0].isupper() and name in missing(own(self, "kind")) else own(self, name)
+    def __getattr__(self, name):
+        if name[0].isupper():
+            return None
+        raise AttributeError(name)
+    def __dir__(self):
+        with (FOLDER / "looks").open("a") as file:
+            file.write(self.kind + "\\n")
+        return ["AnotherFunction"] + sorted(set(resolve_ops.REQUIRED_FUNCTIONS[self.kind]) - missing(self.kind))
+
+class MediaPool(Object):
+    kind = "MediaPool"
+"""
+
 # A stand-in for Resolve's own scripting module. The file "resolve" says what state Resolve is in.
-SCRIPTING_MODULE = """
-import pathlib
-
+SCRIPTING_MODULE = RESOLVE_OBJECT + """
 def state():
-    return (pathlib.Path(__file__).parent.parent / "resolve").read_text()
+    return (FOLDER / "resolve").read_text()
 
-class Timeline:
+class Timeline(Object):
+    kind = "Timeline"
     GetUniqueId = lambda self: "timeline-1"
+    GetTrackCount = lambda self, kind: 0
 
-class Project:
+class Project(Object):
+    kind = "Project"
     GetUniqueId = lambda self: "project-1"
+    GetMediaPool = lambda self: MediaPool()
     GetTimelineFromUniqueId = lambda self, timeline_id: None
     def GetCurrentTimeline(self):
         return Timeline() if state() == "timeline open" else None
 
-class Manager:
+class Manager(Object):
+    kind = "ProjectManager"
     GetCurrentProject = lambda self: None if state() == "no project" else Project()
 
-class Resolve:
+class Resolve(Object):
+    kind = "Resolve"
     IsStudio = lambda self: state() != "free version"
+    __dir__ = lambda self: [] if state() == "quitting" else Object.__dir__(self)
     def GetProjectManager(self):
         if state() == "quitting":
             return None()  # What a call on an object of a Resolve that has quit does.
@@ -156,22 +195,26 @@ def scriptapp(name):
 # that it began. timelines.json has the IDs of the timelines that can be found by their ID and of the ones that are listed, and
 # the list is null while Resolve answers None. The first one is open. Each line of the file "projects" is the ID of the open
 # project for one request of the manager, and the last line stays.
-EDITED_TIMELINE = """
-import base64, json, pathlib, time
-FOLDER = pathlib.Path(__file__).parent.parent
+EDITED_TIMELINE = RESOLVE_OBJECT + """
+import base64, json, time
 
 def check_lock():
-    import resolve_ops
     if not resolve_ops.LOCK._is_owned():
         raise RuntimeError("Resolve was used without the lock")
 
 def items():
     return {key: Item(key, *rest) for key, rest in json.loads((FOLDER / "items.json").read_text()).items()}
 
-class Media:
+class Media(Object):
+    kind = "MediaPoolItem"
     GetClipProperty = lambda self: {"File Path": "", "FPS": "24"}
 
-class Item:
+class Graph(Object):
+    kind = "Graph"
+
+class Item(Object):
+    kind = "TimelineItem"
+    GetNodeGraph = lambda self: Graph()
     def __init__(self, *values):
         self.values = values
     def get(self, n):
@@ -199,7 +242,8 @@ def timelines():
     check_lock()
     return json.loads((FOLDER / "timelines.json").read_text())
 
-class Timeline:
+class Timeline(Object):
+    kind = "Timeline"
     def __init__(self, timeline_id):
         self.id = timeline_id
     GetUniqueId = lambda self: self.id
@@ -215,7 +259,9 @@ class Timeline:
             time.sleep(0.01)
         return list(items().values())
 
-class Project:
+class Project(Object):
+    kind = "Project"
+    GetMediaPool = lambda self: MediaPool()
     def __init__(self, project_id):
         self.id = project_id
     GetUniqueId = lambda self: self.id
@@ -225,14 +271,16 @@ class Project:
     GetTimelineByIndex = lambda self, n: Timeline(timelines()["listed"][n - 1])
     GetTimelineFromUniqueId = lambda self, timeline_id: Timeline(timeline_id) if timeline_id in timelines()["found"] else None
 
-class Manager:
+class Manager(Object):
+    kind = "ProjectManager"
     def GetCurrentProject(self):
         first, *rest = (FOLDER / "projects").read_text().split()
         if rest:
             (FOLDER / "projects").write_text("\\n".join(rest))
         return Project(first)
 
-class Resolve:
+class Resolve(Object):
+    kind = "Resolve"
     IsStudio = lambda self: True
     GetProjectManager = lambda self: Manager()
 
@@ -535,6 +583,40 @@ class ResolveStateTest(ServerTest):
             self.set_resolve(resolve)
             self.assertEqual(self.state(), answer, resolve)
 
+    def lack(self, *names):
+        """Resolve does not have these functions."""
+        (self.folder / "missing").write_text("\n".join(names))
+
+    def test_missing_function_is_told_from_a_resolve_that_cannot_be_reached(self):
+        self.set_resolve("no project")
+        for name, before, after in (
+            ("Resolve.IsStudio", "no timeline", "function missing"),
+            ("ProjectManager.GetCurrentProject", "no timeline", "function missing"),
+            ("Project.GetTimelineFromUniqueId", "no timeline", "no timeline"),  # Nobody can tell before a project is open.
+        ):
+            with self.subTest(name):
+                self.ready_app()
+                self.lack(name)
+                self.assertEqual(self.state()["state"], after)
+                self.lack()
+                self.assertEqual(self.state()["state"], before)
+        self.ready_app()
+        self.set_resolve("project open")
+        for name in ("Project.GetUniqueId", "Project.GetMediaPool", "MediaPool.DeleteTimelines"):
+            with self.subTest(name):
+                self.lack(name)
+                self.assertEqual(self.state(), {"state": "function missing"})
+        self.ready_app()  # This one has not looked at any function yet.
+        self.set_resolve("quitting")  # Its objects list no function at all.
+        self.assertEqual(self.state(), {"state": "not connected"})
+        self.set_resolve("closed")
+        self.assertEqual(self.state(), {"state": "not connected"})
+
+    def test_free_version_is_not_called_incompatible(self):
+        self.lack("ProjectManager.GetCurrentProject", "Project.GetUniqueId")
+        self.set_resolve("free version")
+        self.assertEqual(self.state(), {"state": "not studio"})
+
     def test_request_during_a_quit_says_that_resolve_cannot_be_reached(self):
         self.set_resolve("quitting")
         status, answer = self.ask("/api/session", Cookie=self.cookie)
@@ -644,6 +726,66 @@ class TimelineEditTest(ServerTest):
             self.assertIn("list_id", answer)
         self.open_projects("project-3")
         self.assertEqual(self.check(), {"state": "ready", "project": "project-3"})
+
+    def lack(self, *names):
+        """Resolve does not have these functions."""
+        (self.folder / "missing").write_text("\n".join(names))
+
+    def test_functions_of_timelines_and_clips_are_checked_once_there_is_a_clip(self):
+        for name in ("Timeline.MoveItems", "Timeline.GetTrackCount", "TimelineItem.GetType", "TimelineItem.GetMediaPoolItem", "TimelineItem.GetCDL",
+                     "MediaPoolItem.GetClipProperty", "Graph.GetLUT"):
+            with self.subTest(name):
+                self.ready_app()
+                self.lack(name)
+                self.assertEqual(self.check(), {"state": "function missing"})
+                if not name.startswith("Timeline."):
+                    self.edit()  # Without a clip, nobody can tell.
+                    self.assertEqual(self.check()["state"], "ready")
+                    self.edit(a=self.A)
+                    self.assertEqual(self.check(), {"state": "function missing"})
+                self.lack()
+                self.assertEqual(self.check()["state"], "ready")
+
+    def test_functions_are_checked_on_the_remembered_timeline_if_the_open_one_has_no_clips(self):
+        with (self.code / "DaVinciResolveScript.py").open("a") as code:
+            code.write("\nTimeline.GetItemListInTrack = lambda self, kind, n: list(items().values()) if self.id == 'timeline-1' else []\n")
+        self.ready_app()
+        self.lack("TimelineItem.GetCDL")
+        self.have_timelines("empty", "timeline-2", "timeline-1")
+        self.open_projects("project-2")
+        self.assertEqual(self.check()["state"], "ready")
+        self.open_projects("project-1")
+        self.assertEqual(self.check(), {"state": "function missing"})
+
+    def test_title_or_transition_may_have_fewer_functions_than_a_clip(self):
+        with (self.code / "DaVinciResolveScript.py").open("a") as code:
+            code.write("""
+class Title(Item):
+    GetType = lambda self: "generator"
+    __dir__ = lambda self: ["GetType", "GetUniqueId", "GetStart", "GetEnd"]
+all_items = items
+items = lambda: {key: Title(*item.values) if key == "title" else item for key, item in all_items().items()}
+""")
+        self.ready_app()
+        self.edit(title=self.A)
+        self.assertEqual(self.check()["state"], "ready")
+        self.edit(title=self.A, b=self.B)
+        self.assertEqual(self.check()["state"], "ready")
+        self.lack("TimelineItem.GetCDL")
+        self.ready_app()
+        self.assertEqual(self.check(), {"state": "function missing"})
+
+    def test_functions_are_checked_once_for_each_running_resolve(self):
+        def looks(process):
+            (self.folder / "looks").write_text("")
+            self.get("/api/resolve?timelines=project-1:timeline-1&process=%d" % process)
+            return sorted((self.folder / "looks").read_text().split())
+
+        kinds = ["Graph", "MediaPool", "MediaPoolItem", "Project", "ProjectManager", "Resolve", "Timeline", "TimelineItem"]
+        self.assertEqual(looks(7), kinds)
+        self.assertEqual(looks(7), [])
+        self.assertEqual(looks(8), kinds)
+        self.assertEqual(looks(8), [])
 
     def test_check_says_that_the_timeline_was_deleted_until_an_undo(self):
         shown = self.check()
@@ -1049,7 +1191,7 @@ while let line = readLine() {
 
 
 class ResolveCheckTest(unittest.TestCase):
-    """How the app chooses what the window shows. The texts are from section 2 of the specification, issue 27."""
+    """How the app chooses what the window shows. The texts are from sections 2 and 3 of the specification, issue 27."""
 
     NOT_INSTALLED = (
         "DaVinci Resolve Studio is not installed|Rejectotron 3000 needs version 21.2.2 or later of Resolve Studio. "
@@ -1073,6 +1215,8 @@ class ResolveCheckTest(unittest.TestCase):
         "Show the open timeline"
     )
 
+    INCOMPATIBLE = "Rejectotron 3000 does not work with Resolve %s yet|Your decisions are saved.|Check for Updates"
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -1095,7 +1239,8 @@ class ResolveCheckTest(unittest.TestCase):
             lines.append("|".join(str(found[k]) for k in ("version", "process", "age", "answer", "project", "deleted")))
             lines[-1] = "%s|%s" % (now, lines[-1])
         done = subprocess.run([self.program], input="\n".join(lines), capture_output=True, text=True, check=True)
-        self.assertEqual(done.stdout.splitlines(), [shown + self.ENDING if "|" in shown and shown != self.DELETED else shown for _, _, shown in steps if shown])
+        without_ending = (self.DELETED, self.INCOMPATIBLE.split("%s")[1])
+        self.assertEqual(done.stdout.splitlines(), [shown + self.ENDING if "|" in shown and not shown.endswith(without_ending) else shown for _, _, shown in steps if shown])
 
     ready = {"answer": "ready", "project": "p1"}
     refused = {"answer": "not connected"}
@@ -1163,8 +1308,45 @@ class ResolveCheckTest(unittest.TestCase):
         empty = {**self.empty, "project": "p1"}
         self.check((0, self.ready, self.READY), (2, self.only_one_deleted, self.DELETED), (3, self.click, None), (4, empty, self.NO_TIMELINE))
 
+    def test_missing_function_has_its_screen_after_two_answers_until_it_is_there(self):
+        """One answer may come from a Resolve that is just starting or quitting."""
+        shown = self.INCOMPATIBLE % "21.3"
+        new = {"version": "21.3"}
+        lacking = {**new, "answer": "function missing"}
+        self.check(
+            (0, {**new, **self.ready}, self.READY),
+            (2, lacking, "keep"),
+            (2.1, lacking, "keep"),
+            (4, {**new, **self.ready}, self.READY),
+            (6, lacking, "keep"),
+            (8, lacking, shown),
+            (10, lacking, shown),
+            (12, {**new, **self.closed}, self.CLOSED),
+            (14, {**lacking, "process": 8}, "keep"),
+            (16, {**lacking, "process": 8}, shown),
+            (18, {**new, **self.ready, "process": 8}, self.READY),
+        )
+        self.check((0, {"answer": "function missing"}, "keep"), (2, {"answer": "function missing"}, self.INCOMPATIBLE % "21.2.2"))
+
+    def test_newer_version_that_has_every_function_has_no_notice(self):
+        self.check(*[(0, {"version": v, **self.ready}, self.READY) for v in ("21.2.2", "21.3", "30.0")])
+
     def test_restart_between_two_checks_is_not_a_gap(self):
         self.check((0, self.ready, self.READY), (2, {"process": 8, "age": 1, **self.refused}, self.STARTING))
+
+
+class RequiredFunctionsTest(unittest.TestCase):
+    def test_list_has_every_resolve_function_in_the_code_and_no_other(self):
+        """This compares names only. It cannot see that a listed name is also needed on another kind of object."""
+        used = set()
+        for name in ("resolve_ops.py", "select_tool.py"):
+            tree = ast.parse((ROOT / name).read_text())
+            imported = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and re.match(r"[A-Z][a-z]", node.attr):
+                    if not (isinstance(node.value, ast.Name) and node.value.id in imported):
+                        used.add(node.attr)
+        self.assertEqual({name for names in resolve_ops.REQUIRED_FUNCTIONS.values() for name in names}, used)
 
 
 class TerminalTest(ServerTest):

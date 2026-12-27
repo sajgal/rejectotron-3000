@@ -26,6 +26,12 @@ One copy of the app runs at a time. A second one brings the window of the first 
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
 
+### New versions of Resolve
+
+The app works with every version of Resolve from 21.2.2 on, and shows no notice for one that nobody has tested. Once for each start of Resolve, it checks that Resolve has every function that the code uses. It checks the functions of timelines and clips once a timeline with a clip is open. If one is missing, the window says "Rejectotron 3000 does not work with Resolve 21.3 yet", with the version on your Mac and the button "Check for Updates". Your decisions stay saved.
+
+The same message appears if the app's Python process never starts and Resolve is newer than the newest version that was tested. With a tested version, the message with "Try Again" appears. When Resolve comes back with another version, the app starts Python again and repeats the check.
+
 ### Updates
 
 The app looks for a new version once a day. You can turn that off with "Check for Updates Automatically" in the app menu, or look at once with "Check for Updates". Nothing installs until you click Install. Your decisions stay, because they are outside the app. macOS asks for access to your drives again after an update.
@@ -165,7 +171,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. It prints the output of each part that failed, and it fails if it ran fewer or more cases than the files have. You can also run each file alone.
 
-`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that decisions and previews do not wait while that is read, and that still frames wait only briefly. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that decisions and previews do not wait while that is read, and that still frames wait only briefly. It takes functions away from the stand-in and checks that the app hears of it, and it checks that the list of functions in `resolve_ops.py` has every one that the code uses. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
@@ -183,7 +189,9 @@ With Resolve open, run:
 python3 test_resolve.py
 ```
 
-It makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. If the test project was open already, it stays open, and the script says so at the start. Do not use Resolve while it runs.
+If it passes and the version is newer than `newestTestedVersion` in `mac/app/ResolveCheck.swift`, write the new version there. That is the only place that holds it. Do not raise it before the script has passed.
+
+The script makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. If the test project was open already, it stays open, and the script says so at the start. Do not use Resolve while it runs.
 
 It switches projects only when that is safe. It stops without changing anything if:
 
@@ -239,7 +247,7 @@ To try your own footage, add `--film PATH` to `--hold`, once for each film. It o
 
 To try a disconnected drive, put a film on a small disk image and eject that, because Resolve keeps the films of an open project in use and macOS may then refuse to eject their drive. Bring the app to the front before you time anything, because macOS slows the page down while the window is hidden. macOS asks about access to a drive again after each build, because the app then has a new signature.
 
-A test build can show the screens for a missing or old Resolve without a change to the real one. Write `not installed` or a version such as `21.1` into a file, and start the app with its path. Empty the file to go back to the real Resolve:
+A test build can show the screens for a missing or old Resolve without a change to the real one. Write `not installed` or a version such as `21.1` into a file, and start the app with its path. If you change the version while the app is open, Python starts again, as after an update of Resolve. Empty the file to go back to the real Resolve:
 
 ```bash
 open --env FAKE_RESOLVE=/tmp/fake-resolve "build/test/Rejectotron 3000.app"
@@ -250,6 +258,8 @@ A test build writes a log to standard error: each new state of Resolve, each eve
 ```bash
 open --stderr /tmp/rejectotron.log "build/test/Rejectotron 3000.app"
 ```
+
+To see the screen for a missing function, copy the built app, add a name that does not exist to `REQUIRED_FUNCTIONS` in `Contents/Resources/app/resolve_ops.py` of the copy, and sign the copy again with `codesign --force --sign - --entitlements mac/entitlements.plist --options runtime`. "Check for Updates" is gray in a test build without an update address.
 
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 

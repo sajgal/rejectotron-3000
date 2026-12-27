@@ -7,6 +7,8 @@ struct ResolveAnswer: Decodable {
         case notStudio = "not studio"
         case noTimeline = "no timeline"
         case ready
+        /// Resolve does not have every function that the code uses.
+        case functionMissing = "function missing"
     }
 
     let state: State
@@ -27,15 +29,25 @@ struct ResolveProcess {
     let age: TimeInterval
 }
 
+/// Which copy of Resolve a question to Python is about.
+struct ResolveCopy {
+    let process: pid_t
+    let version: String
+}
+
 /// Chooses what the window shows. It opens no window and sends no request, so test_server.py can try it.
 struct ResolveCheck {
     static let oldestVersion = "21.2.2"
+    /// Raise it after test_resolve.py has passed with a newer version. The README says how.
+    static let newestTestedVersion = "21.2.2"
     static let longestStart: TimeInterval = 60
     /// While Resolve quits, it reports an empty project and then refuses connections for a few seconds.
     static let longestGap: TimeInterval = 10
 
     private var process: pid_t?
     private var lastTimeline: TimeInterval?
+    /// Since when every answer says that a function is missing.
+    private var missingSince: TimeInterval?
 
     /// The first case that applies, or nil if the window should stay as it is.
     ///
@@ -45,11 +57,19 @@ struct ResolveCheck {
         if process?.id != self.process {
             self.process = process?.id
             lastTimeline = nil
+            missingSince = nil
         }
         guard let version else { return .notInstalled }
         if Self.isTooOld(version) { return .tooOld(version: version) }
         guard let process else { return .closed }
         guard let answer else { return nil }
+        if answer.state == .functionMissing {
+            // One answer may come from a Resolve that is just starting or quitting, so the next check has to say the same.
+            let since = missingSince ?? now
+            missingSince = since
+            return now - since < 1 ? nil : .incompatible(version: version)
+        }
+        missingSince = nil
         if answer.state == .ready { lastTimeline = now }
         if let project = answer.project {
             if answer.deleted == true { return .deleted(project: project) }
@@ -59,12 +79,16 @@ struct ResolveCheck {
         switch answer.state {
         case .notConnected: return process.age < Self.longestStart ? .starting : .noConnection
         case .notStudio: return .noConnection
-        case .noTimeline, .ready: return .noTimeline
+        case .noTimeline, .ready, .functionMissing: return .noTimeline
         }
     }
 
     static func isTooOld(_ version: String) -> Bool {
         version.compare(oldestVersion, options: .numeric) == .orderedAscending
+    }
+
+    static func isUntested(_ version: String) -> Bool {
+        version.compare(newestTestedVersion, options: .numeric) == .orderedDescending
     }
 
     /// Call this after something else has used a timeline, such as a creation, while no check ran.
@@ -84,6 +108,8 @@ enum ResolveCase: Equatable {
     case closed
     case starting
     case noConnection
+    /// Resolve lacks a function that the code uses.
+    case incompatible(version: String)
     case noTimeline
     /// The timeline that the app remembers in the open project was deleted.
     case deleted(project: String)
@@ -124,6 +150,8 @@ enum ResolveCase: Equatable {
                 ],
                 note: "If the setting is not there, you may have the free version. Rejectotron 3000 needs Resolve Studio.",
                 button: .showResolve, ending: clipsAppear)
+        case .incompatible(let version):
+            return .incompatible(version: version)
         case .noTimeline:
             return Message(
                 title: "Open a timeline in Resolve",
@@ -148,12 +176,17 @@ struct Message: Equatable {
         case showResolve = "Show Resolve"
         case showOpenTimeline = "Show the open timeline"
         case tryAgain = "Try Again"
+        case checkForUpdates = "Check for Updates"
     }
 
     /// The window shows this after the user has quit during a creation.
     static let finishing = Message(title: "Finishing your clean timeline", text: "Rejectotron 3000 quits when it is done.")
     /// The window shows this after Python has stopped too often.
     static let stoppedWorking = Message(title: "Rejectotron 3000 stopped working.", text: "Your decisions are saved.", button: .tryAgain)
+    /// The window shows this if this version of Resolve lacks a function, or if Python never starts with it and nobody has tested it.
+    static func incompatible(version: String) -> Message {
+        Message(title: "Rejectotron 3000 does not work with Resolve \(version) yet", text: "Your decisions are saved.", button: .checkForUpdates)
+    }
 
     let title: String
     let text: String
