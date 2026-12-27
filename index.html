@@ -229,6 +229,10 @@ function showRawSteps() {
   nextDialog();
 }
 
+function closeRawSteps() {
+  if ($('#dialog').open && $('#dialog').dataset.steps) $('#dialog').close();
+}
+
 async function show(index) {
   now = Math.max(0, Math.min(index, data.clips.length - 1));
   const clip = data.clips[now], token = ++loadToken, video = $('#video');
@@ -257,7 +261,7 @@ async function showStrip(clip, current) {
   } catch {} // The clip can be judged without them.
 }
 
-// It goes on after a failure that can end while the clip is on screen. The app calls checkAgain for some of them.
+// It keeps asking after every failure except "other", because the user can fix the rest while the clip is on screen.
 async function playWhenReady(clip, current, playErrors = 0) {
   const want = data.clips.slice(now, now + 7).map(c => c.id).join(',');
   let failedAt = 0, wasOffline = false;
@@ -269,6 +273,7 @@ async function playWhenReady(clip, current, playErrors = 0) {
     const isOffline = preview.reason === 'offline';
     if (wasOffline && !isOffline) showStrip(clip, current); // The old frames may say "Media Offline".
     wasOffline = isOffline;
+    if (preview.state !== 'working' && preview.reason !== 'raw extension off') closeRawSteps();
     // A preview can disappear while it plays. If it is still there after two errors, it cannot be read.
     if (preview.state === 'ready' && playErrors > 1) return noteFailure('other');
     if (preview.state !== 'ready') playErrors = 0;
@@ -280,7 +285,6 @@ async function playWhenReady(clip, current, playErrors = 0) {
         note('Preparing preview');
         playWhenReady(clip, current, playErrors + 1);
       };
-      if ($('#dialog').open && $('#dialog').dataset.steps) $('#dialog').close();
       return play(clip);
     }
     if (preview.state === 'failed') {

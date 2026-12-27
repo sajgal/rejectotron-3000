@@ -325,6 +325,16 @@ class PageTest(test_server.ServerTest):
                 self.assertIsNone(self.dialog())
                 self.js("await deletePreviews()")
 
+    def test_steps_close_when_the_clip_fails_for_another_reason(self):
+        self.film.write_text("code 4")
+        self.show_clip("one", 0)
+        self.wait_for_note("Blackmagic RAW playback is turned off on this Mac.", "Show Me How")
+        self.js("$('#note button').click()")
+        self.film.write_text("code 1")
+        self.tell("return")
+        self.wait_for_note(CANNOT_PLAY)
+        self.assertIsNone(self.dialog())
+
     def test_preview_that_cannot_be_read_is_tried_once_more(self):
         self.write_program(self.program, '#!/bin/bash\necho no film > "${@: -1}"')
         self.film.touch()

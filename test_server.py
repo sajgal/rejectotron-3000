@@ -132,6 +132,7 @@ case $(cat "$film") in
   slow) exec sleep 30 ;;
   crash) kill -TRAP $$ ;;
   code*) echo "a warning" >&2; echo "the reason" >&2; exit "$(sed 's/code //' "$film")" ;;
+  late) sleep 1; echo film > "$film"; exit 3 ;;
   vanish) rm "$film"; exit 1 ;;
   once) echo film > "$film"; exit 1 ;;
 esac
@@ -516,6 +517,13 @@ class PreviewTest(ServerTest):
             self.assertEqual(self.finished(name), {"state": "ready"})
         self.assertEqual(self.want("a")["reason"], "other")
 
+    def test_failure_of_a_run_that_started_before_the_check_is_not_kept(self):
+        self.open_clips(a="late")
+        self.want("a")
+        self.wait_until(self.runs, "The preview did not start")
+        self.check_again()
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+
     def test_missing_file_is_made_once_it_is_back(self):
         self.open_clips(gone=None)
         self.assertEqual(self.finished("gone")["reason"], "offline")
@@ -765,7 +773,7 @@ class TerminalTest(ServerTest):
     def start_script(self):
         with socket.create_server(("127.0.0.1", 0)) as free:
             self.port = free.getsockname()[1]
-        process = self.run_python(self.code / "select_tool.py", "--no-open", "--port", self.port, env=self.environment)
+        self.process = process = self.run_python(self.code / "select_tool.py", "--no-open", "--port", self.port, env=self.environment)
         self.assertIn("Rejectotron 3000 is running at http://localhost:%d" % self.port, process.stdout.readline())
 
     def test_terminal_script_has_no_secret_and_uses_its_own_data_folder(self):
@@ -789,6 +797,8 @@ class TerminalTest(ServerTest):
         state = lambda: json.loads(self.ask("/api/previews?want=a")[1])
         self.wait_until(lambda: state()["state"] != "working", "The preview did not end")
         self.assertEqual(state(), {"state": "failed", "reason": "other", "error": "no luck"})
+        self.process.kill()  # Ends its output, so the next line cannot wait for ever.
+        self.assertEqual(self.process.stdout.read(), "A clip has no preview: no luck\n")
 
 
 if __name__ == "__main__":

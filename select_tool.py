@@ -153,6 +153,7 @@ class Previews:
         self.failed = {}  # clip id -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
         self.tried = set()  # The IDs of clips that failed once for no known reason. They get one more try.
         self.killed = False  # Whether the running process was killed here. Any other end by a signal is a crash.
+        self.outdated = False  # Whether the user came back to the window after the running process started.
         self.deleting = False
         self.wake = threading.Condition()
         self._remove_half_made()
@@ -188,6 +189,7 @@ class Previews:
         """Forget the failures that the user can fix in macOS. The page asks again for the previews it needs."""
         with self.wake:
             self.failed = {c: f for c, f in self.failed.items() if f["reason"] not in FAILURE_REASONS.values()}
+            self.outdated = True
             self.wake.notify_all()
 
     def stop(self):
@@ -225,6 +227,10 @@ class Previews:
             self.tried.add(clip_id)
             return
         self.tried.discard(clip_id)
+        if reason in FAILURE_REASONS.values() and self.outdated:
+            return  # The user may have fixed it since, so it is tried again.
+        if not PREVIEW_PROGRAM:
+            print("A clip has no preview: %s" % error, flush=True)  # The page does not show it. ffmpeg may be missing.
         self.failed[clip_id] = {"reason": reason, "error": str(error)}
 
     def _next(self):
@@ -257,6 +263,7 @@ class Previews:
                     continue
                 self.running = (clip_id, process)
                 self.killed = False
+                self.outdated = False
             errors = process.communicate()[1].decode(errors="replace").strip()
             with self.wake:
                 self.running = None
@@ -412,7 +419,10 @@ def is_missing(clip_id):
 
 
 def strip(timeline_id, clip_id):
-    """The layout of the still frames. While the file is missing they may only say "Media Offline", so they are made again once it is back."""
+    """The layout of the still frames.
+
+    While the file is missing, they may only say "Media Offline". They are made again once it is back.
+    """
     missing = is_missing(clip_id)
     old = strips.get(clip_id)
     if not old or (old[1]["offline"] and not missing):
