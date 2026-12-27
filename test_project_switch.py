@@ -12,7 +12,10 @@ from unittest import mock
 
 import resolve_ops
 import test_resolve
-from test_resolve import PREFIX, TEST_PROJECT, Previous, Stop, clean_up, folder_path, open_test_project, reason_to_stay
+from test_resolve import (
+    OTHER_PROJECT, PREFIX, TEST_PROJECT, Previous, Stop, clean_up, folder_path, make_other_project, open_test_project, reason_to_stay,
+    remove_other_project, reopen,
+)
 
 
 class Timeline:
@@ -87,6 +90,8 @@ class Manager:
     def __init__(self, project, saved, folder=()):
         self.project, self.saved, self.folder = project, saved, folder
         self.loaded = []
+        self.in_memory = []
+        self.deleted = []
 
     def GetCurrentProject(self):
         return self.project
@@ -120,13 +125,31 @@ class Manager:
     def LoadProject(self, name):
         found = next((p for p in self.saved[self.folder] if p.name == name), None)
         if found:
+            self.in_memory.append(self.project)
             self.project = found
             self.loaded.append(name)
         return found
 
     def CreateProject(self, name):
+        if name in self.GetProjectListInCurrentFolder():
+            return None
+        self.in_memory.append(self.project)
         self.project = Project(name)
+        if name in (TEST_PROJECT, OTHER_PROJECT):
+            self.saved[self.folder].append(self.project)
         return self.project
+
+    def CloseProject(self, project):
+        self.in_memory = [p for p in self.in_memory if p is not project]
+        return True
+
+    def DeleteProject(self, name):
+        found = next(p for p in self.saved[self.folder] if p.name == name)
+        if found is self.project or any(p is found for p in self.in_memory):
+            return False
+        self.saved[self.folder].remove(found)
+        self.deleted.append(found)
+        return True
 
 
 class StoppedManager:
@@ -163,6 +186,10 @@ class Resolve:
 class SwitchTest(unittest.TestCase):
     def setUp(self):
         self.set_live_save("true")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.saved_id = Path(folder.name) / "build" / "other test project.json"
+        self.replace("OTHER_PROJECT_ID", self.saved_id)
 
     def set_live_save(self, value):
         folder = tempfile.TemporaryDirectory()
@@ -170,7 +197,10 @@ class SwitchTest(unittest.TestCase):
         preferences = Path(folder.name) / "config.user.xml"
         if value:
             preferences.write_text("<IsProjectLiveSaveEnabled>%s</IsProjectLiveSaveEnabled>" % value)
-        patch = mock.patch.object(test_resolve, "PREFERENCES", preferences)
+        self.replace("PREFERENCES", preferences)
+
+    def replace(self, name, value):
+        patch = mock.patch.object(test_resolve, name, value)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -220,7 +250,7 @@ class ReasonToStayTest(SwitchTest):
         self.assertEqual(manager.folder, ("Clients",))
 
 
-class FilmOptionTest(unittest.TestCase):
+class OptionTest(unittest.TestCase):
     """Wrong options stop the script before it connects to Resolve."""
 
     def run_script(self, *arguments):
@@ -237,6 +267,13 @@ class FilmOptionTest(unittest.TestCase):
     def test_a_film_needs_hold_and_no_clips(self):
         self.assertIn("only with --hold", self.run_script("--film", __file__))
         self.assertIn("only with --hold", self.run_script("--hold", "--clips", "5", "--film", __file__))
+
+    def test_the_other_project_needs_hold_and_no_clips_or_films(self):
+        for options in (["--other-project"], ["--hold", "--other-project", "--clips", "5"], ["--hold", "--other-project", "0"]):
+            self.assertIn("only with --hold", self.run_script(*options), options)
+
+    def test_reopen_works_only_alone(self):
+        self.assertIn("only alone", self.run_script("--reopen", "--hold"))
 
 
 class SwitchAndReturnTest(SwitchTest):
@@ -308,6 +345,118 @@ class SwitchAndReturnTest(SwitchTest):
         self.assertEqual(manager.project.name, "Untitled Project")
 
 
+class OtherProjectTest(SwitchTest):
+    def setUp(self):
+        super().setUp()
+        self.film = Project("Film")
+        self.test_project = Project(TEST_PROJECT)
+        self.manager = Manager(self.test_project, {(): [self.film, self.test_project], ("Clients",): []})
+
+    def names(self):
+        return [p.name for p in self.manager.saved[()]]
+
+    def test_it_is_made_and_deleted_and_the_test_project_is_open_again(self):
+        other = make_other_project(self.manager)
+        self.assertIs(self.manager.project, other)
+        other.timelines.append(Timeline(PREFIX + " other"))
+        remove_other_project(self.manager)
+        self.assertIs(self.manager.project, self.test_project)
+        self.assertEqual(self.names(), ["Film", TEST_PROJECT])
+        self.assertFalse(self.saved_id.exists())
+
+    def test_one_that_a_cut_off_run_left_is_deleted_by_the_next_run(self):
+        for open_project in (self.test_project, None):
+            with self.subTest(open_project=open_project and open_project.name):
+                self.manager.project = self.test_project
+                other = make_other_project(self.manager)
+                # Resolve may still have it open. Then the next run opens the test project first.
+                self.manager.project = open_project or other
+                open_test_project(self.manager)
+                remove_other_project(self.manager)
+                self.assertIs(self.manager.project, self.test_project)
+                self.assertEqual(self.names(), ["Film", TEST_PROJECT])
+
+    def test_a_project_with_that_name_from_someone_else_is_never_opened_or_deleted(self):
+        theirs = Project(OTHER_PROJECT)
+        self.manager.saved[()].append(theirs)
+        remove_other_project(self.manager)
+        with self.assertRaisesRegex(Stop, "did not make"):
+            make_other_project(self.manager)
+        remove_other_project(self.manager)
+        self.assertEqual((self.manager.loaded, self.manager.deleted), ([], []))
+
+    def test_a_project_that_took_the_name_later_is_not_deleted(self):
+        other = make_other_project(self.manager)
+        self.manager.saved[()].remove(other)
+        self.manager.saved[()].append(Project(OTHER_PROJECT))
+        self.manager.project = self.test_project
+        remove_other_project(self.manager)
+        self.assertEqual(self.manager.deleted, [])
+        self.assertIs(self.manager.project, self.test_project)
+
+    def test_one_that_was_renamed_is_not_deleted(self):
+        other = make_other_project(self.manager)
+        other.name = "Keep this"
+        with self.assertRaisesRegex(Stop, "'Keep this' was opened meanwhile"):
+            remove_other_project(self.manager)
+        self.assertEqual(self.manager.deleted, [])
+
+    def test_one_that_holds_other_things_stays(self):
+        make_other_project(self.manager).root.clips.append(Timeline("Holiday.mov"))
+        with self.assertRaisesRegex(Stop, "Holiday.mov"):
+            remove_other_project(self.manager)
+        self.assertEqual(self.manager.deleted, [])
+        self.assertIs(self.manager.project, self.test_project)
+        remove_other_project(self.manager)  # The next run leaves it alone.
+        self.assertEqual(self.manager.deleted, [])
+
+    def test_the_switch_to_it_is_as_careful_as_any_other(self):
+        self.set_live_save("false")
+        with self.assertRaisesRegex(Stop, "Live Save is off"):
+            make_other_project(self.manager)
+        self.set_live_save("true")
+        self.manager.project = self.film
+        with self.assertRaisesRegex(Stop, "no longer open"):
+            make_other_project(self.manager)
+        self.assertEqual(self.names(), ["Film", TEST_PROJECT])
+
+    def test_a_project_opened_by_hand_meanwhile_stays_open(self):
+        make_other_project(self.manager)
+        self.manager.project = self.film
+        with self.assertRaisesRegex(Stop, "'Film' was opened meanwhile"):
+            remove_other_project(self.manager)
+        self.assertIs(self.manager.project, self.film)
+
+    def test_the_end_of_the_script_deletes_it_wherever_the_script_stopped(self):
+        self.manager.project = self.film
+        before = Previous(Resolve(), self.manager, self.film)
+        open_test_project(self.manager)
+        bench = Bench(before.resolve, self.manager)
+        make_other_project(self.manager)
+        clean_up(bench, before)
+        self.assertEqual(bench.emptied, [TEST_PROJECT])
+        self.assertEqual(self.names(), ["Film", TEST_PROJECT])
+        self.assertIs(self.manager.project, self.film)
+
+
+class ReopenTest(SwitchTest):
+    def test_it_opens_the_test_project_after_a_restart(self):
+        left = Project(TEST_PROJECT, timelines=["Cut"])
+        manager = Manager(Project("Untitled Project"), {(): [left], ("Clients",): []}, ("Clients",))
+        self.assertIs(reopen(manager), left)
+        self.assertIs(manager.project, left)
+
+    def test_it_makes_no_project_and_leaves_no_unsafe_one(self):
+        untitled = Project("Untitled Project")
+        manager = Manager(untitled, {(): []})
+        with self.assertRaisesRegex(Stop, "no test project"):
+            reopen(manager)
+        manager = Manager(Project("Untitled Project", timelines=["Cut"]), {(): [Project(TEST_PROJECT)]})
+        with self.assertRaisesRegex(Stop, "never saved"):
+            reopen(manager)
+        self.assertEqual(manager.loaded, [])
+
+
 class RestartTest(SwitchTest):
     """Resolve was restarted while the script waited, so the script has to connect again to clean up."""
 
@@ -355,6 +504,19 @@ class RestartTest(SwitchTest):
         clean_up(self.bench, self.before)
         self.assertEqual(self.bench.emptied, [TEST_PROJECT])
         self.assertIs(self.manager.project, self.film)
+
+    def test_the_other_project_is_deleted_after_the_restart_too(self):
+        self.start()
+        other = make_other_project(self.bench.manager)
+        for project in (Project("Untitled Project"), other):
+            with self.subTest(open_after_the_restart=project.name):
+                self.restart(project)
+                if other not in self.saved[()]:
+                    other = make_other_project(Manager(self.test_project, self.saved))
+                    self.manager.project = other
+                clean_up(self.bench, self.before)
+                self.assertNotIn(OTHER_PROJECT, [p.name for p in self.saved[()]])
+                self.assertIs(self.manager.project, self.film)
 
     def test_a_project_opened_after_the_restart_is_open_again_at_the_end(self):
         self.start()

@@ -11,6 +11,7 @@ These facts are missing from Blackmagic's documentation or differ from it. They 
 
 ## Switching projects
 
+- Matej's yes covers the projects that you named in the question. Ask again before you create or open another one.
 - With Live Save on, each change was on disk at once.
 - With Live Save off, `LoadProject` writes the unsaved changes of the open project to disk without asking.
 - No function tells whether Live Save is on. `IsProjectLiveSaveEnabled` in `~/Library/Preferences/Blackmagic Design/DaVinci Resolve/config.user.xml` does. Resolve updates the file as soon as the preferences are saved. `IsLiveSaveEnabled` in the same file is something else.

@@ -108,6 +108,14 @@ It opens the test project with two timelines of generated clips, "Rejectotron ch
 
 `--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
 
+After you quit Resolve and open it again, this opens the test project, while `--hold` still waits in its own terminal. It does not switch away from a project that is not safe to leave:
+
+```bash
+python3 test_resolve.py --reopen
+```
+
+`--hold --other-project` shows what the app does when another project is opened. It opens a second project, "Rejectotron 3000 other test", first without a timeline, then with "Rejectotron check other", a timeline of 4 clips. Then it goes back to the test project, deletes the second project and waits for Control-C as usual. It prints each step with its time. A step lasts 20 seconds, or as long as you say: `--other-project 40`. The app shows "Open a timeline in Resolve" only after 10 seconds, so use more than that to see it. If the script is cut off, the next run deletes the second project. It goes by the saved ID, so it never deletes a project that it did not make, and it keeps one that holds anything else.
+
 To try your own footage, add `--film PATH` to `--hold`, once for each film. It opens one timeline with about 3 seconds of each, "Rejectotron check films", and only reads the files.
 
 A test build can show the screens for a missing or old Resolve without a change to the real one. Write `not installed` or a version such as `21.1` into a file, and start the app with its path. Empty the file to go back to the real Resolve:

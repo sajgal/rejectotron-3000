@@ -7,6 +7,7 @@ Add a check by writing a function with @check. It gets a Bench and fails by rais
 """
 import argparse
 import ast
+import json
 import math
 import re
 import signal
@@ -22,6 +23,9 @@ import resolve_ops as ops
 import select_tool
 
 TEST_PROJECT = "Rejectotron 3000 test"
+OTHER_PROJECT = "Rejectotron 3000 other test"
+# The ID of the other project while it exists. The script deletes only the project with this ID.
+OTHER_PROJECT_ID = Path(__file__).resolve().parent / "build" / "other test project.json"
 # Everything the script makes in the test project starts with this. It refuses a project that holds anything else.
 PREFIX = "Rejectotron check"
 PREFERENCES = Path.home() / "Library/Preferences/Blackmagic Design/DaVinci Resolve/config.user.xml"
@@ -706,6 +710,72 @@ def is_in_any_folder(manager, name):
     return found
 
 
+def is_other_project(project):
+    """Whether this script made it as the other project. The name alone does not say that."""
+    if not project or project.GetName() != OTHER_PROJECT or not OTHER_PROJECT_ID.exists():
+        return False
+    return json.loads(OTHER_PROJECT_ID.read_text()) == project.GetUniqueId()
+
+
+def make_other_project(manager):
+    """A new open project next to the test project. Call remove_other_project at the end, whatever happens."""
+    current = manager.GetCurrentProject()
+    if current.GetName() != TEST_PROJECT:
+        raise Stop("The test project is no longer open in Resolve, so the script stopped.")
+    manager.GotoRootFolder()
+    reason = reason_to_stay(manager, current)
+    if reason:
+        raise Stop("The script does not switch away from the test project. %s" % reason)
+    if OTHER_PROJECT in manager.GetProjectListInCurrentFolder():
+        raise Stop("There is a project '%s' that this script did not make, so it stays. Rename or delete it yourself." % OTHER_PROJECT)
+    project = manager.CreateProject(OTHER_PROJECT)
+    if not project:
+        raise Stop("Resolve could not create the other test project.")
+    OTHER_PROJECT_ID.parent.mkdir(exist_ok=True)
+    OTHER_PROJECT_ID.write_text(json.dumps(project.GetUniqueId()))
+    if not project.SetSettings({"timelineFrameRate": str(FPS)}):
+        raise Stop("Resolve could not set the frame rate of the other test project.")
+    return project
+
+
+def remove_other_project(manager):
+    """Delete the other project if this script made it, also in an earlier run. The test project is open afterwards.
+
+    Call it with the test project or the other project open.
+    """
+    if not OTHER_PROJECT_ID.exists():
+        return
+    manager.GotoRootFolder()
+    project = manager.GetCurrentProject()
+    if not is_other_project(project):
+        if project.GetName() != TEST_PROJECT:
+            raise Stop("The project '%s' was opened meanwhile, so it stays open." % project.GetName())
+        # An ID can only be read from an open project.
+        saved = OTHER_PROJECT in manager.GetProjectListInCurrentFolder()
+        project = load(manager, OTHER_PROJECT) if saved else None
+        if saved and not project:
+            raise Stop("Resolve could not open the project '%s' to delete it. The next run tries again." % OTHER_PROJECT)
+    made_here, foreign = is_other_project(project), foreign_items(project) if project else []
+    if not load(manager, TEST_PROJECT):
+        raise Stop("Resolve could not open the test project again.")
+    if made_here and not foreign:
+        manager.CloseProject(project)  # Resolve does not delete a project that is in its memory.
+        manager.GotoRootFolder()  # Another folder may hold a project with the same name.
+        if OTHER_PROJECT in manager.GetProjectListInCurrentFolder() and not manager.DeleteProject(OTHER_PROJECT):
+            raise Stop("Resolve could not delete the project '%s'. The next run tries again." % OTHER_PROJECT)
+    OTHER_PROJECT_ID.unlink()
+    if made_here and foreign:
+        raise Stop("The project '%s' stays, because it holds things this script did not make: %s" % (OTHER_PROJECT, ", ".join(foreign)))
+
+
+def reopen(manager):
+    """Open the test project as --hold left it, after a restart of Resolve."""
+    manager.GotoRootFolder()
+    if TEST_PROJECT not in manager.GetProjectListInCurrentFolder():
+        raise Stop("There is no test project. Start with --hold.")
+    return open_test_project(manager)
+
+
 class Previous:
     """The project, its folder, the timeline and the page that were open before."""
 
@@ -720,7 +790,7 @@ class Previous:
 
     def go_back(self):
         current = self.manager.GetCurrentProject()
-        if current and current.GetUniqueId() != self.id and current.GetName() != TEST_PROJECT:
+        if current and current.GetUniqueId() != self.id and current.GetName() != TEST_PROJECT and not is_other_project(current):
             # Opened by hand during the run. Switching away could write its unsaved changes to disk.
             raise Stop("The project '%s' was opened meanwhile, so it stays open." % current.GetName())
         if not current or current.GetUniqueId() != self.id:
@@ -746,7 +816,7 @@ def foreign_items(project):
 
 def open_test_project(manager):
     current = manager.GetCurrentProject()
-    if current.GetName() != TEST_PROJECT:
+    if current.GetName() != TEST_PROJECT and not is_other_project(current):
         reason = reason_to_stay(manager, current)
         if reason:
             raise Stop(
@@ -797,12 +867,14 @@ def clean_up(bench, before):
                 "The next run of this script deletes them." % TEST_PROJECT
             )
         current = manager.GetCurrentProject()
-        if current.GetName() != TEST_PROJECT and not is_new_and_empty(manager, current):
+        ours = current.GetName() == TEST_PROJECT or is_other_project(current)
+        if not ours and not is_new_and_empty(manager, current):
             before = Previous(resolve, manager, current)  # Opened by hand after the restart.
         bench.resolve, bench.manager = before.resolve, before.manager = resolve, manager
     try:
-        if restarted:
-            bench.project = open_test_project(manager)
+        if restarted or is_other_project(bench.manager.GetCurrentProject()):
+            bench.project = open_test_project(bench.manager)
+        remove_other_project(bench.manager)
         bench.empty()
     finally:
         before.go_back()
@@ -828,10 +900,34 @@ def run_checks(bench, selected):
     return failed
 
 
-def hold(bench, clips=None, films=None):
+def visit_other_project(bench, seconds):
+    """Go through what the app can meet in another project, then back to the test project. Each step lasts this long.
+
+    To add a step, change something in Resolve and call step with what is open then. Use other.timeline and the other
+    functions of Bench for the other project.
+    """
+
+    def step(text):
+        print("%s  %s" % (time.strftime("%H:%M:%S"), text), flush=True)
+        time.sleep(seconds)
+
+    step("'%s example' is open in the test project." % PREFIX)
+    folder = bench.film_path.parent / "other"
+    folder.mkdir()
+    other = Bench(bench.resolve, bench.manager, make_other_project(bench.manager), folder)
+    step("The project '%s' is open without a timeline." % OTHER_PROJECT)
+    other.import_media()
+    other.timeline("other", [dict(at=n * 24, start=n * 24, frames=24) for n in range(4)])
+    step("'%s other' is open in that project." % PREFIX)
+    remove_other_project(bench.manager)
+    print("%s  The test project is open again and the other one is deleted." % time.strftime("%H:%M:%S"), flush=True)
+
+
+def hold(bench, clips=None, films=None, other_project=None):
     """Leave timelines open to try the app by hand, until Control-C or kill.
 
     With clips, it is one timeline of that length. With films, it is one timeline with a part of each.
+    With other_project, it first goes to another project and back, with that many seconds for each step.
     """
     # A process in the background of a shell ignores Control-C, so set both signals.
     for number in (signal.SIGINT, signal.SIGTERM):
@@ -849,6 +945,8 @@ def hold(bench, clips=None, films=None):
             bench.import_media()
             bench.timeline("second", [dict(at=n * 24, start=n * 24, frames=24) for n in range(3)])
             ops.open_timeline(bench.project, bench.example())
+            if other_project:
+                visit_other_project(bench, other_project)
             ready = "'%s example' is open and '%s second' is ready." % (PREFIX, PREFIX)
         print(ready + " Press Control-C to delete the test timelines and go back.", flush=True)
         while True:
@@ -863,7 +961,13 @@ def main():
     parser.add_argument("--only", metavar="TEXT", help="run only the checks with this text in their title")
     parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips, or with --hold, open a timeline with N clips")
     parser.add_argument("--film", action="append", type=Path, metavar="PATH", help="with --hold, open a timeline with about 3 seconds of this film instead. Repeat it for more films. They are only read")
+    parser.add_argument("--other-project", type=int, nargs="?", const=20, metavar="SECONDS", help="with --hold, first open a second test project without a timeline, then with one, then go back and delete it. Each step lasts 20 seconds or as long as you say")
+    parser.add_argument("--reopen", action="store_true", help="only open the test project again after a restart of Resolve, while --hold waits")
     args = parser.parse_args()
+    if args.other_project is not None and (args.other_project < 1 or not args.hold or args.clips or args.film):
+        parser.error("--other-project works only with --hold, without --clips and --film, and from 1 second")
+    if args.reopen and len(sys.argv) > 2:
+        parser.error("--reopen works only alone")
     if args.film and (args.clips or not args.hold):
         parser.error("--film works only with --hold and without --clips")
     films = list(dict.fromkeys(path.absolute() for path in args.film or []))
@@ -879,13 +983,21 @@ def main():
     try:
         resolve, manager = connect()
         print("DaVinci Resolve %s" % resolve.GetVersionString())
+        if args.reopen:
+            timeline = reopen(manager).GetCurrentTimeline()
+            print("The test project is open%s." % (" with '%s'" % timeline.GetName() if timeline else " without a timeline"))
+            return
+        if is_other_project(manager.GetCurrentProject()):  # A run that was cut off left it open.
+            open_test_project(manager)
         before = Previous(resolve, manager, manager.GetCurrentProject())
         with tempfile.TemporaryDirectory() as folder:
             select_tool.DATA = Path(folder)  # decisions of the test timelines do not belong in data/
             bench = None
             try:
-                bench = Bench(resolve, manager, open_test_project(manager), Path(folder))
-                failed = hold(bench, args.clips, films) if args.hold else run_checks(bench, selected)
+                open_test_project(manager)
+                remove_other_project(manager)  # One that a run left when it was cut off.
+                bench = Bench(resolve, manager, manager.GetCurrentProject(), Path(folder))
+                failed = hold(bench, args.clips, films, args.other_project) if args.hold else run_checks(bench, selected)
             finally:
                 # A second Control-C would leave the test project open.
                 signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -896,6 +1008,10 @@ def main():
                     before.go_back()
     except (Stop, AssertionError, ops.ResolveError) as error:
         sys.exit("STOPPED  %s" % error)
+    except TypeError as error:
+        if not ops.is_from_stopped_resolve(error):
+            raise
+        sys.exit("STOPPED  Resolve closed while the script was using it. The test timelines are deleted.")
     if args.hold:
         return
     print("%d of %d checks passed." % (len(selected) - failed, len(selected)))
