@@ -50,6 +50,7 @@ This was tested with a creation from 500 clips.
 - In the middle of an edit or an undo, a clip can have a position but `None` for `GetSourceStartFrame` and `GetSourceEndFrame`. A deleted item answers `None` to every call and raises nothing. `resolve_ops.py` raises `HalfEdited` then, and the next check of the app reads again.
 - An empty track gives an empty list. `None` means that the timeline was deleted or that there is no such track. A deleted timeline answers `None` to every call.
 - No function splits a clip or calls undo. `MoveItems` over the middle of another clip splits that one. For undo, press Edit > Undo with computer-use, which works while Resolve is in the background.
+- Timeline > Split Clips changed nothing while another clip was selected. Press Edit > Deselect All first.
 - `AppendToTimeline` with 6 frames over the middle of a longer clip returned an item but changed nothing on that track.
 - Resolve was gone shortly after a call to `DetectSceneCuts` on generated clips. The call returned `True`, and the next calls returned `None`. macOS wrote no crash report. Do not use it in tests.
 
