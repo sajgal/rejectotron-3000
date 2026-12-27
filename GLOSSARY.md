@@ -9,7 +9,7 @@ One already trimmed piece of footage on a timeline, together with its linked aud
 _Avoid_: Shot, item, media
 
 **Original timeline**:
-The timeline whose **Clips** are being judged. It never changes.
+The timeline whose **Clips** are being judged. Rejectotron 3000 never changes it. The user may edit it meanwhile.
 _Avoid_: Source timeline, master
 
 **Clean timeline**:

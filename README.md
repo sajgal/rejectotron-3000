@@ -32,7 +32,7 @@ The app and the terminal script can run at once. They do not share decisions. Th
 
 ## Edits in Resolve
 
-You can edit the timeline in Resolve while the app is open. Within a few seconds the app shows the new list of clips. You stay on the same clip, and the video goes on.
+You can edit the timeline in Resolve while the app is open. Within a few seconds the app shows the new list of clips. You stay on the same clip. The video goes on, unless you trimmed that clip or changed its speed.
 
 - New clips have no answer. All others keep theirs, also when you move or trim them.
 - A trimmed clip gets a new preview and new still frames.
@@ -93,7 +93,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. It prints the output of each part that failed, and it fails if it ran fewer or more cases than the files have. You can also run each file alone.
 
-`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that nothing waits while that is read. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that decisions and previews do not wait while that is read, and that still frames wait only briefly. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 

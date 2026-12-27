@@ -329,11 +329,12 @@ def read_clips(timeline):
     """
     with ops.LOCK:
         judged, base = ops.judged_items(timeline), ops.timeline_base(timeline)
+        everything = list(ops.every_item(timeline))
     found = in_turns(judged, lambda item: ops.clip_info(item, base))
     clips.update({clip_key(c): c for c in found})
     return {
         "clips": [{k: c[k] for k in ("id", "name", "start", "seconds", "speed", "source")} for c in found],
-        "others": ops.other_items_count(timeline, judged, in_turns),
+        "others": ops.other_items_count(everything, judged, in_turns),
     }
 
 
@@ -495,10 +496,13 @@ def strip(timeline_id, key):
         item = timeline.GetItemsByUniqueIds([clip_id])[0]
         if not item:
             raise ops.ResolveError("This clip is no longer on the timeline.")
-        made = clip_key({"id": clip_id, "source": ops.source_range(item)})
+        source = ops.source_range(item)
         picture, layout = ops.frame_strip(item)
-    layout = {**layout, "key": made, "offline": missing, "made": time.time_ns()}
-    strips[made] = picture, layout
+        if ops.source_range(item) != source:
+            raise ops.HalfEdited()  # Nobody can tell which range the pictures show.
+    current_key = clip_key({"id": clip_id, "source": source})
+    layout = {**layout, "key": current_key, "offline": missing, "made": time.time_ns()}
+    strips[current_key] = picture, layout
     return layout
 
 

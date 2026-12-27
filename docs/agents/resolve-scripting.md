@@ -47,7 +47,8 @@ This was tested with a creation from 500 clips.
 - After a split, the left part keeps the ID and the right part gets a new one. This is the same for Timeline > Split Clips and for a split that comes from moving another clip over the middle.
 - Undo brings back the ID of a clip that was deleted. Undo of a split joins the clip under its old ID, and redo gives the right part the same new ID again.
 - `SetSpeed` changes the source range. With 50 percent, a clip kept its length and used half of its source frames. With 200 percent, a clip with free frames after it used more of them, up to the end of its film.
-- In the middle of an edit or an undo, a clip can have a position but `None` for `GetSourceStartFrame` and `GetSourceEndFrame`. A deleted item answers `None` to every call and raises nothing. Throw such a read away and read again, as `HalfEdited` in `resolve_ops.py` does.
+- In the middle of an edit or an undo, a clip can have a position but `None` for `GetSourceStartFrame` and `GetSourceEndFrame`. A deleted item answers `None` to every call and raises nothing. `resolve_ops.py` raises `HalfEdited` then, and the next check of the app reads again.
+- An empty track gives an empty list. `None` means that the timeline was deleted or that there is no such track. A deleted timeline answers `None` to every call.
 - No function splits a clip or calls undo. `MoveItems` over the middle of another clip splits that one. For undo, press Edit > Undo with computer-use, which works while Resolve is in the background.
 - `AppendToTimeline` with 6 frames over the middle of a longer clip returned an item but changed nothing on that track.
 - Resolve was gone shortly after a call to `DetectSceneCuts` on generated clips. The call returned `True`, and the next calls returned `None`. macOS wrote no crash report. Do not use it in tests.

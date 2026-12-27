@@ -47,7 +47,10 @@ def judged_items(timeline):
 def timeline_base(timeline):
     return None
 
-def other_items_count(timeline, judged, each):
+def every_item(timeline):
+    return []
+
+def other_items_count(everything, judged, each):
     return 0
 
 def create_clean_timeline(project, original, rejected, remember, forget):
@@ -101,10 +104,15 @@ def source_range(item):
 
 def frame_strip(item):
     import base64
+    if item.get("moving"):
+        raise HalfEdited()
     picture = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
     return picture, {"width": 96, "height": 9, "columns": 6, "rows": 1, "cellWidth": 16, "cellHeight": 9}
 
-def other_items_count(timeline, judged, each):
+def every_item(timeline):
+    return []
+
+def other_items_count(everything, judged, each):
     return 0
 """
 
@@ -140,11 +148,17 @@ def scriptapp(name):
 
 # A stand-in for Resolve's own scripting module, with one open timeline. Unlike CLIPS_IN_RESOLVE, it runs the real resolve_ops.py.
 # items.json holds ID -> start, end, first and last source frame, and speed. None stands for what Resolve answers in the middle
-# of an edit. Each call on an item takes as many seconds as the file "delay" says. While the file "stuck" exists, a call on the
+# of an edit, and an item without a start answers None to everything. A call without ops.LOCK fails, because only one thread at a
+# time may use Resolve. While the file "trim" exists, still frames are made during an edit. Each call on an item takes as many seconds as the file "delay" says. While the file "stuck" exists, a call on the
 # timeline does not end, and the file "asked" says that it began.
 EDITED_TIMELINE = """
 import base64, json, pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
+
+def check_lock():
+    import resolve_ops
+    if not resolve_ops.LOCK._is_owned():
+        raise RuntimeError("Resolve was used without the lock")
 
 def items():
     return {key: Item(key, *rest) for key, rest in json.loads((FOLDER / "items.json").read_text()).items()}
@@ -156,11 +170,12 @@ class Item:
     def __init__(self, *values):
         self.values = values
     def get(self, n):
+        check_lock()
         time.sleep(float((FOLDER / "delay").read_text()))
         return self.values[n]
     GetUniqueId = lambda self: self.get(0)
     GetName = lambda self: "Clip"
-    GetType = lambda self: "video"
+    GetType = lambda self: None if self.get(1) is None else "video"
     GetMediaPoolItem = lambda self: Media()
     GetLinkedItems = lambda self: []
     GetStart = lambda self: self.get(1)
@@ -170,6 +185,8 @@ class Item:
     GetSpeed = lambda self: self.get(5) and {"Percentage": self.values[5]}
     def ExportThumbnails(self, frames, options):
         picture = json.dumps(self.values[3:5]).encode()
+        if (FOLDER / "trim").exists():
+            self.values = (*self.values[:4], self.values[4] - 1, self.values[5])
         layout = dict(width=60, height=10, columns=6, rows=1, cellWidth=10, cellHeight=10)
         return {"success": True, "data": base64.b64encode(picture).decode(), **layout}
 
@@ -181,6 +198,7 @@ class Timeline:
     GetTrackCount = lambda self, kind: 1 if kind == "video" else 0
     GetItemsByUniqueIds = lambda self, ids: [items().get(i) for i in ids]
     def GetItemListInTrack(self, kind, n):
+        check_lock()
         while (FOLDER / "stuck").exists():
             (FOLDER / "asked").touch()
             time.sleep(0.01)
@@ -247,10 +265,16 @@ class ServerTest(unittest.TestCase):
         path.write_text(text)
         path.chmod(0o755)
 
+    def write_at_once(self, name, content):
+        """Python may read the file at any time, so it must never see half of it."""
+        new = self.folder / (name + ".new")
+        new.write_text(json.dumps(content))
+        new.replace(self.folder / name)
+
     def put_in_resolve(self, clips):
         with (self.code / "resolve_ops.py").open("a") as code:
             code.write(CLIPS_IN_RESOLVE)
-        (self.folder / "clips.json").write_text(json.dumps(clips))
+        self.write_at_once("clips.json", clips)
 
     def wait_until(self, happened, message):
         deadline = time.monotonic() + 20
@@ -499,9 +523,7 @@ class TimelineEditTest(ServerTest):
         self.ready_app()
 
     def edit(self, **items):
-        new = self.folder / "items.new"
-        new.write_text(json.dumps(items))
-        new.replace(self.folder / "items.json")
+        self.write_at_once("items.json", items)
 
     def delay(self, seconds):
         (self.folder / "delay").write_text(str(seconds))
@@ -551,9 +573,11 @@ class TimelineEditTest(ServerTest):
         self.assertEqual(self.get("/api/clips?timeline=timeline-1")["decisions"], {"a": "yes", "b": "no"})
 
     def test_list_that_is_read_in_the_middle_of_an_edit_is_not_used(self):
-        self.edit(a=self.A, b=[1048, 1072, None, None, 100])
-        self.assertEqual(self.check(), {"state": "ready", "project": "project-1"})
-        self.assertEqual(self.ask("/api/clips?timeline=timeline-1", Cookie=self.cookie)[0], 409)
+        for clip in ([1048, 1072, None, None, 100], [None] * 5):
+            with self.subTest(clip):
+                self.edit(a=self.A, b=clip)
+                self.assertEqual(self.check(), {"state": "ready", "project": "project-1"})
+                self.assertEqual(self.ask("/api/clips?timeline=timeline-1", Cookie=self.cookie)[0], 409)
 
     def test_check_of_a_timeline_that_is_gone_still_says_that_resolve_is_ready(self):
         self.assertEqual(self.get("/api/resolve?timeline=gone"), {"state": "ready", "project": "project-1"})
@@ -569,7 +593,7 @@ class TimelineEditTest(ServerTest):
         self.get("/api/session")
         self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
         self.edit(a=[1000, 1040, 0, 40, 100])
-        # The page has not heard of the edit yet, so its old frames stay the old ones.
+        # The page still has the list from before the edit, so it gets the frames of the old range.
         self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
         self.assertEqual(self.strip("a:0-40"), ("a:0-40", [0, 40]))
 
@@ -578,6 +602,13 @@ class TimelineEditTest(ServerTest):
         self.edit(a=[1000, 1040, 0, 40, 100])
         self.assertEqual(self.strip("a:0-48"), ("a:0-40", [0, 40]))
         self.edit(a=self.A)
+        self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
+
+    def test_still_frames_that_are_made_during_an_edit_are_not_kept(self):
+        self.get("/api/session")
+        (self.folder / "trim").touch()
+        self.assertEqual(self.ask("/api/strip?timeline=timeline-1&clip=a:0-48", Cookie=self.cookie)[0], 409)
+        (self.folder / "trim").unlink()
         self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
 
     def in_background(self, action):

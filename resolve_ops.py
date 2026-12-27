@@ -151,10 +151,15 @@ def all_timelines(project):
 
 def judged_items(timeline):
     """Clips on the first video track, in order. Titles, generators and transitions are not judged."""
-    if timeline.GetTrackCount("video") < 1:
+    if timeline.GetTrackCount("video") == 0:
         return []
-    items = timeline.GetItemListInTrack("video", 1) or []
-    return [i for i in items if i.GetType() == "video" and i.GetMediaPoolItem()]
+    items = timeline.GetItemListInTrack("video", 1)
+    if items is None:  # An empty track gives an empty list, so this timeline is gone.
+        raise HalfEdited()
+    kinds = [i.GetType() for i in items]
+    if None in kinds:
+        raise HalfEdited()
+    return [i for i, kind in zip(items, kinds) if kind == "video" and i.GetMediaPoolItem()]
 
 
 def linked_audio(item):
@@ -189,8 +194,9 @@ def source_range(item):
 
 
 def clip_place(item, base):
-    """What an edit in Resolve can change about a clip.
+    """The ID, position, length, speed and source range of a clip, which an edit in Resolve can change.
 
+    The base is the result of timeline_base.
     A clip keeps its ID when it is moved, trimmed or split, and an undo brings back its old ID. In the middle of an edit,
     Resolve answers None for a clip that it is changing or has just deleted.
     """
@@ -220,12 +226,13 @@ def clip_info(item, base):
     }
 
 
-def other_items_count(timeline, judged, each):
+def other_items_count(everything, judged, each):
     """Items that a clean timeline leaves out, such as music, voice-over and titles.
 
-    Judged are the clips of judged_items. Each calls a function for every item of a list and returns the results.
+    It takes the results of every_item and judged_items. The function "each" calls another one for every item of a list and
+    returns the results.
     """
-    left = set(each(list(every_item(timeline)), lambda i: i.GetUniqueId()))
+    left = set(each(everything, lambda i: i.GetUniqueId()))
     return len(left.difference(*each(judged, lambda i: ids(with_audio([i])))))
 
 

@@ -114,6 +114,7 @@
 const $ = s => document.querySelector(s);
 let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, readFailed = false;
 let isShown = false, updating = false; // Whether the timeline is read and nothing covers it, and whether an edit in Resolve is being read.
+let lastPlace = null; // The clips and the current one when the page last had clips. An edit may remove that one.
 let soundOn = true, previewSpeed = 1;
 const stripCache = new Map(); // By the key of the clip
 
@@ -164,7 +165,7 @@ async function runStrip({ key, timeline, resolve, reject }) {
     sheet.image = new Image(); // Kept so the browser does not drop the picture.
     sheet.image.src = sheet.url = `/strip.jpg?clip=${sheet.key}&made=${sheet.made}`;
     await sheet.image.decode();
-    // Python makes it again once the file is back, or it is about a new source range that the page does not know yet.
+    // Python makes the sheet again once the file is back. Its key differs if Resolve has another source range than the page.
     if (sheet.offline || sheet.key !== key) stripCache.delete(key);
     resolve(sheet);
   } catch (error) { reject(error); }
@@ -191,6 +192,7 @@ function refresh() {
   $('#create').title = no ? '' : 'Reject at least one clip first';
   [...$('#bar').children].forEach((e, n) => { e.className = (decision(data.clips[n]) || '') + (n === now ? ' now' : ''); });
   const clip = data.clips[now];
+  if (clip) lastPlace = { timeline: data.timeline, clips: data.clips, now };
   if (clip) for (const v of ['yes', 'no']) {
     $('#stage').classList.toggle(v, decision(clip) === v);
     $('#' + v).classList.toggle('on', decision(clip) === v);
@@ -266,12 +268,14 @@ function prepareNextStrip() {
 // The state of the preview of the clip on screen. Python makes it and the next ones, and no others.
 const askForPreviews = () => api('/api/previews?want=' + data.clips.slice(now, now + 7).map(keyOf).join(','));
 
-async function showStrip(clip, current) {
+async function showStrip(clip, current, isRetry) {
   try {
     const s = await getStrip(clip);
     if (!current()) return;
     paint($('#poster .cell'), s, 0);
     [...$('#strip').children].forEach((cell, n) => paint(cell, s, n));
+    // After an edit, the next check shows the clip again. If the edit was undone before that check, only this replaces the frames.
+    if (s.key !== keyOf(clip) && !isRetry) setTimeout(() => { if (current()) showStrip(clip, current, true); }, 3000);
   } catch {} // The clip can be judged without them.
 }
 
@@ -394,11 +398,12 @@ function makeTile(clip) {
   return button;
 }
 
-// Keeps the tiles of clips that did not change, so their pictures do not flicker. Decisions do not change in the overview.
+// Keeps the tiles of clips that did not change, so their pictures do not flicker. A tile without a picture is made again,
+// because Resolve makes none while it is moving the clip. Decisions do not change in the overview.
 function updateGrid() {
   const grid = $('#grid'), top = grid.scrollTop, focused = document.activeElement;
   const old = new Map([...grid.children].map(tile => [tile.dataset.key, tile]));
-  grid.replaceChildren(...data.clips.map(clip => old.get(keyOf(clip)) || makeTile(clip)));
+  grid.replaceChildren(...data.clips.map(clip => (stripCache.has(keyOf(clip)) && old.get(keyOf(clip))) || makeTile(clip)));
   grid.scrollTop = top;
   if (grid.contains(focused)) focused.focus({ preventScroll: true });
 }
@@ -518,7 +523,7 @@ async function load(timeline, report, clip) {
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   drawBar();
-  const first = data.clips.findIndex(c => !decision(c)), last = data.clips.findIndex(c => c.id === clip);
+  const first = data.clips.findIndex(c => !decision(c)), last = findPlace(clip);
   now = Math.max(0, last < 0 ? first : last);
   refresh();
   report?.(true);
@@ -529,6 +534,17 @@ async function load(timeline, report, clip) {
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
   setView(last >= 0 ? view : first < 0 ? 'grid' : 'review');
+}
+
+// Where the clip with this ID is now. If it was removed, this is the next one, or the new last one.
+// The answer is -1 if the page does not know the clip, or if none of the clips it had is left.
+function findPlace(id) {
+  const places = new Map(data.clips.map((c, n) => [c.id, n]));
+  if (places.has(id)) return places.get(id);
+  if (lastPlace?.timeline !== data.timeline || lastPlace.clips[lastPlace.now].id !== id) return -1;
+  if (!lastPlace.clips.some(c => places.has(c.id))) return -1;
+  const next = lastPlace.clips.slice(lastPlace.now).find(c => places.has(c.id));
+  return next ? places.get(next.id) : data.clips.length - 1;
 }
 
 function drawBar() {
@@ -551,18 +567,20 @@ async function compareClips(timeline, listId) {
 }
 
 function updateClips({ clips, others, list_id, decisions }) {
-  if (!clips.length || !data.clips.length) { load(data.timeline, () => {}); return; }
-  const old = data.clips, clip = old[now], places = new Map(clips.map((c, n) => [c.id, n]));
+  if (!clips.length || !data.clips.length) { load(data.timeline, () => {}, lastPlace?.clips[lastPlace.now].id); return; }
+  const clip = data.clips[now];
   // The page knows a decision before Python has saved it, so only clips that are new here take the saved one.
-  for (const c of old) if (places.has(c.id)) decisions[c.id] = decision(c);
+  for (const c of data.clips) decisions[c.id] = decision(c);
   Object.assign(data, { clips, others, list_id, decisions });
-  const next = old.slice(now).find(c => places.has(c.id));
-  now = next ? places.get(next.id) : clips.length - 1;
+  const place = findPlace(clip.id);
+  now = place < 0 ? clips.length - 1 : place;
   drawBar();
   if (view === 'grid') { refresh(); updateGrid(); return; }
   if (clips[now].id !== clip.id || keyOf(clips[now]) !== keyOf(clip) || clips[now].speed !== clip.speed) return show(now);
   refresh();
   showInfo();
+  const token = loadToken;
+  if (!stripCache.has(keyOf(clips[now]))) showStrip(clips[now], () => token === loadToken);
   prepareNextStrip();
   askForPreviews().catch(() => {});
 }

@@ -34,7 +34,7 @@ def get_timeline(project, timeline_id):
         raise NoSuchTimeline("gone")
     return Timeline()
 
-def other_items_count(timeline, judged, each):
+def other_items_count(everything, judged, each):
     while (FOLDER / "hold").exists():
         (FOLDER / "reading").touch()
         time.sleep(0.01)
@@ -257,12 +257,7 @@ class PageTest(test_server.ServerTest):
         """Edit the timeline in Resolve. A clip is its name, or its name and what is not the usual about it."""
         clips = [(clip, {}) if isinstance(clip, str) else clip for clip in clips]
         film = lambda name: {"path": str(self.film)} if name == "a" else {"path": ""}
-        self.write_clips([{"id": name, **film(name), **rest} for name, rest in clips])
-
-    def write_clips(self, clips):
-        new = self.folder / "clips.new"
-        new.write_text(json.dumps(clips))
-        new.replace(self.folder / "clips.json")
+        self.write_at_once("clips.json", [{"id": name, **film(name), **rest} for name, rest in clips])
 
     def check(self):
         """What the app does every 2 seconds while it shows the clips."""
@@ -414,6 +409,49 @@ class PageTest(test_server.ServerTest):
                 self.wait_until(lambda: self.js("return done"), "The new list did not arrive")
                 self.wait_until(lambda: self.look()["clip"] == clip, "The page shows another clip")
                 self.assertEqual(self.js("return data.clips.length"), 4)
+
+    def test_next_clip_appears_if_the_current_one_is_gone_after_a_message_or_a_question(self):
+        self.show_clip("one", 1)
+        self.js("decide('no')")
+        for way in ("message", "question"):
+            with self.subTest(way):
+                self.edit(*"abcd")
+                self.tell("cover")
+                self.tell("show one")
+                self.wait_until(lambda: self.look()["clip"], "The clips are not shown")
+                self.js("show(2)")
+                if way == "message":
+                    self.tell("cover")
+                    self.edit("a", "b", "d")
+                    self.tell("show one")
+                else:
+                    self.js("askCreate()")
+                    self.edit("a", "b", "d")
+                    self.js("$('#go').click()")
+                self.wait_for_clip("d")
+
+    def test_undo_after_all_clips_were_removed_returns_to_the_clip(self):
+        self.show_clip("one", 2)
+        self.follow_edit()
+        self.wait_until(lambda: (self.look()["message"] or "").startswith("There are no clips"), "The page does not say that there are no clips")
+        self.follow_edit(*"abcd")
+        self.wait_for_clip("c")
+
+    def test_still_frames_appear_once_resolve_has_finished_moving_the_clip(self):
+        self.edit("a", ("b", {"moving": True}), "c", "d")
+        self.show_clip("one", 1)
+        self.wait_until(lambda: self.js("return !stripCache.has(keyOf(data.clips[1]))"), "The still frames did not fail")
+        self.assertEqual(self.frames(), "")
+        self.follow_edit("a", ("b", {"start": 24}), "c", "d")
+        self.wait_until(self.frames, "There are no still frames")
+
+    def test_still_frames_of_a_trim_that_was_undone_at_once_are_replaced(self):
+        self.show_clip("one", 0)
+        self.edit("a", "b", ("c", {"source": [10, 22]}), "d")
+        self.js("show(2)")
+        self.wait_until(lambda: "c:10-22" in self.frames(), "The page does not show what Resolve has now")
+        self.edit(*"abcd")
+        self.wait_until(lambda: "c:10-34" in self.frames(), "The still frames are the ones of the trimmed clip")
 
     def test_timeline_that_loses_all_clips_and_gets_new_ones(self):
         self.show_clip("one", 1)
