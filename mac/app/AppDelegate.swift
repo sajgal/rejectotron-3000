@@ -1,83 +1,106 @@
 import AppKit
-import WebKit
+import SwiftUI
 
-/// The window with the page, and the Python server behind it.
+/// The window. It shows the page with the clips, or a message in place of it.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private static let downloadPage = URL(string: "https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion")!
+
     private var window: NSWindow!
-    private var web: WKWebView!
-    private let server = PythonServer()
-    private var showsPage = false
+    private let page = Page()
+    private let watcher = ResolveWatcher()
+    /// Nil until Resolve runs for the first time, because Python comes with Resolve.
+    private var server: PythonServer?
+    private var message: Message?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let configuration = WKWebViewConfiguration()
-        configuration.mediaTypesRequiringUserActionForPlayback = [] // Sound is on from the first clip.
-        configuration.websiteDataStore = .nonPersistent()
-        web = WKWebView(frame: .zero, configuration: configuration)
-        web.underPageBackgroundColor = NSColor(white: 0x16 / 255, alpha: 1) // The page's own background color.
-
         NSWindow.allowsAutomaticWindowTabbing = false // Leaves the tab items out of the menus.
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 860),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Rejectotron 3000"
         window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = page.web.underPageBackgroundColor
         window.contentMinSize = NSSize(width: 800, height: 560)
-        window.contentView = web
+        window.contentView = page.web
         window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(web)
+        window.makeFirstResponder(page.web)
         NSApp.activate()
 
-        server.onReady = { [weak self] port, secret in self?.openPage(port: port, secret: secret) }
-        server.onStop = { [weak self] in
-            self?.showMessage("Rejectotron 3000 stopped working.", "Your decisions are saved. Quit the app and open it again.")
-        }
-        do {
-            try server.start()
-        } catch PythonServer.StartError.resolveNotInstalled {
-            showMessage("DaVinci Resolve Studio is not installed",
-                        "Rejectotron 3000 needs version 21.2.2 or later of Resolve Studio. The free version does not work.")
-        } catch {
-            showMessage("Rejectotron 3000 could not start", error.localizedDescription)
-        }
+        page.onStarted = { [weak self] in self?.watcher.checkNow() }
+        page.onCreating = { [weak self] in self?.watcher.isPaused = $0 }
+        watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
+        watcher.onCase = { [weak self] in self?.show($0) }
+        watcher.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// The page asks Python to delete them, because it also has to load the clip on screen again.
     @objc func deletePreviews(_ sender: Any?) {
-        web.evaluateJavaScript("deletePreviews(); null")
+        page.deletePreviews()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(deletePreviews(_:)) || showsPage
+        item.action != #selector(deletePreviews(_:)) || (message == nil && server != nil)
     }
 
-    private func openPage(port: Int, secret: String) {
-        let cookie = HTTPCookie(properties: [
-            .name: "secret",
-            .value: secret,
-            .domain: "localhost",
-            .path: "/",
-            .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
-            HTTPCookiePropertyKey("HttpOnly"): "TRUE",
-        ])!
-        showsPage = true
-        web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [web] in
-            web!.load(URLRequest(url: URL(string: "http://localhost:\(port)/")!))
+    private func show(_ found: ResolveCase) {
+        if case .ready(let project) = found {
+            page.show(project: project)
+            show(message: nil)
+        } else {
+            page.cover()
+            show(message: found.message)
         }
     }
 
-    /// Shows a message in place of the page.
-    private func showMessage(_ title: String, _ text: String) {
-        func escaped(_ text: String) -> String {
-            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    /// Shows a message in place of the page, or the page if there is none.
+    private func show(message: Message?) {
+        guard message != self.message else { return }
+        self.message = message
+        if let message {
+            window.contentView = NSHostingView(rootView: MessageView(message: message) { [weak self] in self?.clicked($0) })
+        } else {
+            window.contentView = page.web
+            window.makeFirstResponder(page.web)
         }
-        showsPage = false
-        web.loadHTMLString("""
-            <body style="margin: 0; height: 100vh; display: grid; place-items: center; background: #161616; color: #e8e8e8;
-                         font: 14px/1.4 -apple-system; text-align: center">
-            <div style="max-width: 46ch"><h1 style="font-size: 18px">\(escaped(title))</h1><p>\(escaped(text))</p></div>
-            """, baseURL: nil)
+    }
+
+    private func clicked(_ button: Message.Button) {
+        switch button {
+        case .openDownloadPage: NSWorkspace.shared.open(Self.downloadPage)
+        case .openResolve: watcher.openResolve()
+        case .showResolve: watcher.showResolve()
+        }
+    }
+
+    private func askPython(resolve: URL) async -> ResolveAnswer? {
+        if server == nil { startPython(resolve: resolve) }
+        return await server?.askAboutResolve()
+    }
+
+    private func startPython(resolve: URL) {
+        let server = PythonServer()
+        self.server = server
+        server.onReady = { [weak self] port, secret in
+            self?.page.open(port: port, secret: secret)
+            self?.watcher.checkNow()
+        }
+        server.onStop = { [weak self] in
+            self?.stop(Message(title: "Rejectotron 3000 stopped working.",
+                               text: "Your decisions are saved. Quit the app and open it again."))
+        }
+        do {
+            try server.start(resolve: resolve)
+        } catch {
+            stop(Message(title: "Rejectotron 3000 could not start", text: error.localizedDescription))
+        }
+    }
+
+    /// Python does not run, so the state of Resolve does not matter any more.
+    private func stop(_ message: Message) {
+        watcher.stop()
+        page.cover()
+        show(message: message)
     }
 }

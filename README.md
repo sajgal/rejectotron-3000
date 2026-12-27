@@ -14,7 +14,7 @@ mac/build.sh
 
 This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`.
 
-Open your project and its timeline in Resolve, then open the app. Closing the window quits it. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
+Open the app and Resolve in any order. If the app cannot show clips, the window says why and what to do. It checks every 2 seconds and goes on by itself once a timeline is open. After Resolve quits and comes back, the app returns to the same timeline and clip. Closing the window quits it. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
 
@@ -70,7 +70,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 ## Tests
 
-`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also compiles the preview program and tries it on generated films. It does not need Resolve or ffmpeg.
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
@@ -109,6 +109,12 @@ It opens the test project with two timelines of generated clips, "Rejectotron ch
 `--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
 
 To try your own footage, add `--film PATH` to `--hold`, once for each film. It opens one timeline with about 3 seconds of each, "Rejectotron check films", and only reads the files.
+
+A test build can show the screens for a missing or old Resolve without a change to the real one. Write `not installed` or a version such as `21.1` into a file, and start the app with its path. Empty the file to go back to the real Resolve:
+
+```bash
+open --env FAKE_RESOLVE=/tmp/fake-resolve "build/test/Rejectotron 3000.app"
+```
 
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 

@@ -4,7 +4,6 @@ import Security
 /// Runs the Python code with Resolve's own Python. An instance starts it once.
 @MainActor final class PythonServer {
     enum StartError: Error {
-        case resolveNotInstalled
         case noSecret
     }
 
@@ -17,9 +16,12 @@ import Security
     /// Python stops when this pipe closes. macOS closes it however the app ends, also after a crash.
     private let input = Pipe()
     private let output = Pipe()
+    /// The port and the secret, once the server answers requests.
+    private var address: (port: Int, secret: String)?
+    private let session = URLSession(configuration: .ephemeral)
 
-    func start() throws {
-        guard let resolve = Self.findResolve() else { throw StartError.resolveNotInstalled }
+    /// Starts the Python that is inside this copy of Resolve.
+    func start(resolve: URL) throws {
         let folders = try Self.makeDataFolders()
         let secret = try Self.makeSecret()
 
@@ -45,17 +47,24 @@ import Security
         Task { [weak self] in
             do {
                 for try await line in lines where line.hasPrefix("READY ") {
-                    if let port = Int(line.dropFirst("READY ".count)) { self?.onReady?(port, secret) }
+                    guard let port = Int(line.dropFirst("READY ".count)) else { continue }
+                    self?.address = (port, secret)
+                    self?.onReady?(port, secret)
                 }
             } catch {} // Python has stopped, and terminationHandler reports that.
         }
     }
 
-    /// The running copy of Resolve first, then the one macOS knows.
-    private static func findResolve() -> URL? {
-        let identifier = "com.blackmagic-design.DaVinciResolve"
-        return NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first?.bundleURL
-            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+    /// Whether Python can reach Resolve, or nil if it gave no answer. This can take seconds, because a call to Resolve can.
+    func askAboutResolve() async -> ResolveAnswer? {
+        guard let address else { return nil }
+        var request = URLRequest(url: URL(string: "http://localhost:\(address.port)/api/resolve")!)
+        request.httpShouldHandleCookies = false // The session would replace the cookie with its own.
+        request.setValue("secret=\(address.secret)", forHTTPHeaderField: "Cookie")
+        guard let (data, response) = try? await session.data(for: request) else { return nil }
+        // Python reports an error that it does not know. Without a connection to Resolve, there is nothing to show.
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return ResolveAnswer(state: .notConnected, project: nil) }
+        return try? JSONDecoder().decode(ResolveAnswer.self, from: data)
     }
 
     /// The folders have the name of the bundle identifier, so a test build never touches the decisions of the public app.

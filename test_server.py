@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Start the server the way the Mac app does, and as the terminal script, and send it requests. Resolve is not needed.
 
+It also compiles and tries the two parts of the app that work without a window: the preview program and ResolveCheck.
+
 Run: python3 test_server.py
 """
 import http.client
@@ -78,6 +80,36 @@ def clip_info(timeline, item):
 
 def other_items_count(timeline):
     return 0
+"""
+
+# A stand-in for Resolve's own scripting module. The file "resolve" says what state Resolve is in.
+SCRIPTING_MODULE = """
+import pathlib
+
+def state():
+    return (pathlib.Path(__file__).parent.parent / "resolve").read_text()
+
+class Timeline:
+    GetUniqueId = lambda self: "timeline-1"
+
+class Project:
+    GetUniqueId = lambda self: "project-1"
+    GetTimelineFromUniqueId = lambda self, timeline_id: None
+    def GetCurrentTimeline(self):
+        return Timeline() if state() == "timeline open" else None
+
+class Manager:
+    GetCurrentProject = lambda self: None if state() == "no project" else Project()
+
+class Resolve:
+    IsStudio = lambda self: state() != "free version"
+    def GetProjectManager(self):
+        if state() == "quitting":
+            return None()  # What a call on an object of a Resolve that has quit does.
+        return Manager()
+
+def scriptapp(name):
+    return None if state() == "closed" else Resolve()
 """
 
 # A stand-in for the preview program. The film says what it does. It writes its arguments into the preview.
@@ -289,6 +321,61 @@ class AppTest(ServerTest):
         self.assertEqual(self.unfinished(), {})
 
 
+class ResolveStateTest(ServerTest):
+    """What Python answers to the check that the app makes every 2 seconds."""
+
+    cookie = "secret=" + SECRET
+
+    def setUp(self):
+        super().setUp()
+        (self.code / "DaVinciResolveScript.py").write_text(SCRIPTING_MODULE)
+        self.set_resolve("closed")
+        self.ready_app()
+
+    def set_resolve(self, state):
+        (self.folder / "resolve").write_text(state)
+
+    def state(self):
+        status, answer = self.ask("/api/resolve", Cookie=self.cookie)
+        self.assertEqual(status, 200, answer)
+        return json.loads(answer)
+
+    def test_one_python_process_follows_resolve_through_a_restart(self):
+        ready = {"state": "ready", "project": "project-1"}
+        for resolve, answer in (
+            ("closed", {"state": "not connected"}),
+            ("no project", {"state": "no timeline"}),
+            ("project open", {"state": "no timeline"}),
+            ("timeline open", ready),
+            ("quitting", {"state": "not connected"}),
+            ("closed", {"state": "not connected"}),
+            ("timeline open", ready),
+            ("free version", {"state": "not studio"}),
+        ):
+            self.set_resolve(resolve)
+            self.assertEqual(self.state(), answer, resolve)
+
+    def test_request_during_a_quit_says_that_resolve_cannot_be_reached(self):
+        self.set_resolve("quitting")
+        status, answer = self.ask("/api/session", Cookie=self.cookie)
+        self.assertEqual(status, 409)
+        self.assertIn(b"Can't reach DaVinci Resolve", answer)
+
+    def test_quit_before_a_creation_has_changed_anything_says_that_resolve_closed(self):
+        self.set_resolve("timeline open")
+        with (self.code / "resolve_ops.py").open("a") as code:
+            code.write("\ndef get_timeline(project, timeline_id):\n    return None()  # Resolve quits during this call.\n")
+        self.ready_app()
+        body = {"timeline": TIMELINE, "clips": [], "others": 0}
+        status, answer = self.ask("/api/create", body, Cookie=self.cookie, X_Select_Tool="1")
+        self.assertEqual(status, 409)
+        self.assertIn(b"Resolve closed before the clean timeline was finished", answer)
+
+    def test_timeline_that_is_gone_can_be_told_from_other_errors(self):
+        self.set_resolve("timeline open")
+        self.assertEqual(self.ask("/api/session?timeline=gone", Cookie=self.cookie)[0], 404)
+
+
 class PreviewTest(ServerTest):
     cookie = "secret=" + SECRET
 
@@ -491,6 +578,122 @@ class PreviewProgramTest(unittest.TestCase):
         # Without this service, macOS finds no app at all.
         without_player = 'mach-lookup (global-name "com.apple.lsd.mapdb")'
         self.assertEqual(self.run_program(film, deny=without_player)[0], 5)
+
+
+# Reads one check per line: seconds, version, process, age of the process, answer of Python, project.
+# Prints the case and its message, or "keep" if the window should stay as it is.
+CHECK_PROGRAM = """
+import Foundation
+
+var check = ResolveCheck()
+while let line = readLine() {
+    let part = line.components(separatedBy: "|")
+    let process = part[2] == "" ? nil : ResolveProcess(id: Int32(part[2])!, age: Double(part[3])!)
+    let answer = part[4] == "" ? nil : ResolveAnswer(state: .init(rawValue: part[4])!, project: part[5] == "" ? nil : part[5])
+    guard let found = check.next(version: part[1] == "" ? nil : part[1], process: process, answer: answer, now: Double(part[0])!) else {
+        print("keep")
+        continue
+    }
+    guard let message = found.message else {
+        print(found)
+        continue
+    }
+    print(([message.title, message.text] + message.steps + [message.note, message.button?.rawValue, message.ending]).compactMap { $0 }.joined(separator: "|"))
+}
+"""
+
+
+class ResolveCheckTest(unittest.TestCase):
+    """How the app chooses what the window shows. The texts are from section 2 of the specification, issue 27."""
+
+    NOT_INSTALLED = (
+        "DaVinci Resolve Studio is not installed|Rejectotron 3000 needs version 21.2.2 or later of Resolve Studio. "
+        "The free version does not work.|Open the download page"
+    )
+    TOO_OLD = "Update DaVinci Resolve|You have version %s. Rejectotron 3000 needs version 21.2.2 or later.|Open the download page"
+    CLOSED = "DaVinci Resolve is closed|Open Resolve, then open your project and its timeline.|Open Resolve"
+    STARTING = "Waiting for DaVinci Resolve|Resolve is starting. This can take a minute."
+    NO_CONNECTION = (
+        "Resolve does not let Rejectotron 3000 connect|Change one setting in Resolve:|Open DaVinci Resolve > Preferences.|"
+        'Go to System > General.|Set "External scripting using" to Local, then click Save.|'
+        "If the setting is not there, you may have the free version. Rejectotron 3000 needs Resolve Studio.|Show Resolve"
+    )
+    NO_TIMELINE = (
+        "Open a timeline in Resolve|Open your project, then double-click the timeline you want to go through.|Show Resolve"
+    )
+    ENDING = "|Your clips appear here when Resolve is ready."
+    READY = 'ready(project: "p1")'
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.program = Path(folder.name) / "check"
+        main = Path(folder.name) / "main.swift"
+        main.write_text(CHECK_PROGRAM)
+        source = ROOT / "mac" / "app" / "ResolveCheck.swift"
+        target = ["-swift-version", "6", "-target", "arm64-apple-macos15.0"]
+        subprocess.run(["swiftc", *target, source, main, "-o", cls.program], check=True)
+
+    def check(self, *steps):
+        """Each step is the time, what the app finds, and what the window should show then."""
+        lines = []
+        for now, found, _ in steps:
+            found = {"version": "21.2.2", "process": 7, "age": 100, "answer": "", "project": "", **found}
+            lines.append("|".join(str(found[k]) for k in ("version", "process", "age", "answer", "project")))
+            lines[-1] = "%s|%s" % (now, lines[-1])
+        done = subprocess.run([self.program], input="\n".join(lines), capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.splitlines(), [shown + self.ENDING if "|" in shown else shown for _, _, shown in steps])
+
+    ready = {"answer": "ready", "project": "p1"}
+    refused = {"answer": "not connected"}
+    empty = {"answer": "no timeline"}
+    closed = {"process": ""}
+
+    def test_first_case_that_applies_is_shown(self):
+        self.check(
+            (0, {"version": "", **self.closed}, self.NOT_INSTALLED),
+            (2, {"version": "21.1", **self.closed}, self.TOO_OLD % "21.1"),
+            (4, {"version": "21.1", **self.ready}, self.TOO_OLD % "21.1"),
+            (6, self.closed, self.CLOSED),
+            (8, {"age": 59, **self.refused}, self.STARTING),
+            (10, {"age": 60, **self.refused}, self.NO_CONNECTION),
+            (12, {"age": 5, "answer": "not studio"}, self.NO_CONNECTION),
+            (14, self.empty, self.NO_TIMELINE),
+            (16, self.ready, self.READY),
+        )
+
+    def test_versions_are_compared_by_their_numbers(self):
+        old, new = ("9.9.9", "20.3.2", "21.2", "21.2.1"), ("21.2.2", "21.2.10", "21.10", "22")
+        self.check(*[(0, {"version": v, **self.closed}, self.TOO_OLD % v) for v in old])
+        self.check(*[(0, {"version": v, **self.closed}, self.CLOSED) for v in new])
+
+    def test_window_stays_as_it_is_until_python_answers(self):
+        self.check((0, {}, "keep"))
+
+    def test_clips_stay_for_10_seconds_after_the_last_timeline(self):
+        self.check(
+            (0, self.ready, self.READY),
+            (4, self.ready, self.READY),
+            (8, self.empty, "keep"),
+            (13.9, self.refused, "keep"),
+            (14, self.refused, self.NO_CONNECTION),
+        )
+        self.check((0, self.ready, self.READY), (9, self.empty, "keep"), (10, self.empty, self.NO_TIMELINE))
+
+    def test_short_gap_changes_nothing(self):
+        self.check((0, self.ready, self.READY), (2, self.refused, "keep"), (9, self.ready, self.READY), (18, self.refused, "keep"))
+
+    def test_closed_appears_at_once_and_the_next_start_is_not_a_gap(self):
+        self.check(
+            (0, self.ready, self.READY),
+            (2, self.empty, "keep"),
+            (3, self.closed, self.CLOSED),
+            (5, {"process": 8, "age": 1, **self.refused}, self.STARTING),
+        )
+
+    def test_restart_between_two_checks_is_not_a_gap(self):
+        self.check((0, self.ready, self.READY), (2, {"process": 8, "age": 1, **self.refused}, self.STARTING))
 
 
 class TerminalTest(ServerTest):

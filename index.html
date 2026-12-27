@@ -109,9 +109,13 @@
 
 <script>
 const $ = s => document.querySelector(s);
-let data, now = 0, view = 'review', busy = false, loadToken = 0;
+let data, now = 0, view = 'review', busy = false, loadToken = 0, readFailed = false;
 let soundOn = true, previewSpeed = 1;
 const stripCache = new Map();
+
+// Tells the Mac app what it has to know. The terminal script has nobody to tell.
+const app = window.webkit?.messageHandlers?.app;
+const tellApp = (event, details) => app?.postMessage({ event, ...details });
 
 async function api(path, body) {
   const options = body ? { method: 'POST', headers: { 'X-Select-Tool': '1' }, body: JSON.stringify(body) } : {};
@@ -119,7 +123,7 @@ async function api(path, body) {
   try { response = await fetch(path, options); }
   catch { throw new Error('Rejectotron 3000 has stopped. Start it again.'); }
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
 }
 
@@ -184,6 +188,7 @@ function refresh() {
     $('#' + v).classList.toggle('on', decision(clip) === v);
     $('#' + v).setAttribute('aria-pressed', decision(clip) === v);
   }
+  tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null });
 }
 
 function note(text) { $('#note').hidden = !text; $('#note').textContent = text || ''; }
@@ -354,6 +359,7 @@ async function runCreate(shown) {
   busy = true; dialogs = []; loadToken++; $('#video').pause(); refresh();
   $('#create').textContent = 'Creating timeline';
   let timeline = shown.timeline, report;
+  tellApp('creating');
   try {
     const r = await api('/api/create', shown);
     if (r.changed) report = loaded => { if (loaded) askCreate(true); };
@@ -362,6 +368,7 @@ async function runCreate(shown) {
       report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
     }
   } catch (error) { report = () => tell('The timeline was not created', [error.message]); }
+  tellApp('created');
   busy = false;
   $('#create').textContent = 'Create clean timeline';
   await load(timeline, report);
@@ -395,31 +402,53 @@ function warnIfOlder(ask) {
 }
 
 // The report is called once the timeline is read or could not be read, and may open a dialog.
-// With a report, only the yellow bar warns about an older version.
-async function load(timeline, report) {
+// With a report, only the yellow bar warns about an older version. The same goes for a return to a clip.
+// Gives the error if the timeline could not be read.
+async function load(timeline, report, clip) {
   loadToken++;
   dialogs = [];
   $('#create').disabled = true;
   queue.forEach(job => job.reject(new Error('Timeline changed')));
   queue = [];
-  $('#video').pause();
-  $('#review').hidden = $('#grid').hidden = $('#older').hidden = true;
-  $('#message').hidden = false;
-  $('#message').textContent = 'Reading the timeline from Resolve…';
+  hideClips();
   try { data = await api('/api/session' + (timeline ? '?timeline=' + timeline : '')); }
-  catch (error) { $('#message').textContent = error.message; report?.(false); return; }
+  catch (error) { readFailed = true; $('#message').textContent = error.message; report?.(false); tellApp('not read'); return error; }
+  readFailed = false;
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
   $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
-  const first = data.clips.findIndex(c => !decision(c));
-  now = Math.max(0, first);
+  const first = data.clips.findIndex(c => !decision(c)), last = data.clips.findIndex(c => c.id === clip);
+  now = Math.max(0, last < 0 ? first : last);
   refresh();
   report?.(true);
   data.unfinished.forEach(askAboutUnfinished);
-  warnIfOlder(!report);
+  warnIfOlder(!report && !clip);
+  tellApp('read');
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
-  setView(first < 0 ? 'grid' : 'review');
+  setView(last >= 0 ? view : first < 0 ? 'grid' : 'review');
+}
+
+function hideClips() {
+  $('#video').pause();
+  $('#review').hidden = $('#grid').hidden = $('#older').hidden = true;
+  // The app tries again every 2 seconds, so the reason stays on screen until the timeline is read.
+  if (!readFailed) $('#message').textContent = 'Reading the timeline from Resolve…';
+  $('#message').hidden = false;
+}
+
+// The app calls this when Resolve is ready. Without a timeline, it reads the one that is open in Resolve.
+async function returnTo(timeline, clip) {
+  const error = await load(timeline, undefined, clip);
+  if (error?.status === 404) await load();
+}
+
+// The app calls this when a message covers the page. A question may be out of date when the clips are back.
+function cover() {
+  loadToken++;
+  readFailed = false;
+  hideClips();
+  if ($('#dialog').open && !$('#go').hidden) { dialogs = []; $('#dialog').close(); }
 }
 
 $('#strip').replaceChildren(...Array.from({ length: 6 }, () => Object.assign(document.createElement('div'), { className: 'cell' })));
@@ -463,7 +492,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
   if (!e.repeat || key.startsWith('arrow')) $(action).click();
 });
-load();
+if (app) tellApp('started'); else load();
 </script>
 </body>
 </html>

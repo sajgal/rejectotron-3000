@@ -12,7 +12,7 @@ LOCK = threading.RLock()
 # Every Resolve function that this file and select_tool.py use, by the kind of object that has it.
 # test_resolve.py fails if the code uses a function that is not listed here.
 REQUIRED_FUNCTIONS = {
-    "Resolve": ["GetProjectManager"],
+    "Resolve": ["GetProjectManager", "IsStudio"],
     "ProjectManager": ["GetCurrentProject"],
     "Project": [
         "GetCurrentTimeline",
@@ -73,28 +73,70 @@ class ResolveError(Exception):
     pass
 
 
+class NotConnected(ResolveError):
+    def __init__(self):
+        super().__init__(
+            "Can't reach DaVinci Resolve. Open your project, and check that Preferences > System > "
+            "General > External scripting is set to Local."
+        )
+
+
+class ClosedDuringCreation(ResolveError):
+    def __init__(self):
+        super().__init__("Resolve closed before the clean timeline was finished. Your original timeline did not change.")
+
+
+class NoSuchTimeline(ResolveError):
+    pass
+
+
+def is_from_stopped_resolve(error):
+    """Whether this is what a call on an old object raises after Resolve has quit. It also stays so after a restart."""
+    return isinstance(error, TypeError) and "'NoneType' object is not callable" in str(error)
+
+
 def missing_functions(kind, thing):
     """Names from REQUIRED_FUNCTIONS that this object does not have. hasattr says True for any name, so ask dir()."""
     return sorted(set(REQUIRED_FUNCTIONS[kind]) - set(dir(thing)))
 
 
-def get_project():
+def connect():
+    """Resolve, or None if it accepts no connection. Ask again each time, because an object does not survive a restart."""
     import DaVinciResolveScript as dvr
 
-    resolve = dvr.scriptapp("Resolve")
+    return dvr.scriptapp("Resolve")
+
+
+def get_project():
+    resolve = connect()
     project = resolve and resolve.GetProjectManager().GetCurrentProject()
     if not project:
-        raise ResolveError(
-            "Can't reach DaVinci Resolve. Open your project, and check that Preferences > System > "
-            "General > External scripting is set to Local."
-        )
+        raise NotConnected()
     return project
+
+
+def connection_state():
+    """Whether Resolve can be reached and has a timeline open, for the check that the app makes every 2 seconds."""
+    try:
+        resolve = connect()
+        if not resolve:
+            return {"state": "not connected"}
+        if not resolve.IsStudio():
+            return {"state": "not studio"}
+        project = resolve.GetProjectManager().GetCurrentProject()
+        if not project or not project.GetCurrentTimeline():
+            return {"state": "no timeline"}
+        return {"state": "ready", "project": project.GetUniqueId()}
+    except TypeError as error:
+        if is_from_stopped_resolve(error):
+            return {"state": "not connected"}
+        raise
 
 
 def get_timeline(project, timeline_id):
     timeline = project.GetTimelineFromUniqueId(timeline_id) if timeline_id else None
     if not timeline:
-        raise ResolveError("That timeline is not in the project that is open in Resolve. Open its project again.")
+        raise NoSuchTimeline("That timeline is not in the project that is open in Resolve. Open its project again.")
     return timeline
 
 
@@ -339,7 +381,7 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
             project.SetCurrentTimeline(user_timeline)
             deleted = clean and project.GetMediaPool().DeleteTimelines([clean])
         except TypeError:  # Every call to a Resolve that has quit fails with this.
-            raise ResolveError("Resolve closed before the clean timeline was finished. Your original timeline did not change.") from error
+            raise ClosedDuringCreation() from error
         if deleted:
             forget(clean_id)
         elif clean:

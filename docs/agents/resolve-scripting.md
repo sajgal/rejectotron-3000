@@ -34,6 +34,13 @@ This was tested with a creation from 500 clips.
 - After a force quit, wait 2 seconds before `open`. Without the wait, it once failed with error -600. Resolve accepted connections 7 to 8 seconds after `open`.
 - After a restart, Resolve opened a new "Untitled Project" and not the last project. `clean_up` in `test_resolve.py` connects again and opens the test project.
 
+- For about 5 seconds before the process ends, a quitting Resolve reports an empty "Untitled Project" and then accepts no connection.
+
+## Connecting
+
+- `resolve_ops.connect` calls `scriptapp("Resolve")` for each request. One Python process can reach Resolve again this way after a restart.
+- "External scripting using" works at once, without a restart of Resolve. With None, `scriptapp` returns `None`, the same as for a closed Resolve.
+
 ## Media and timelines
 
 - `DuplicateTimeline` gives `None` and `SetName` gives `False` if another timeline has that name. `SetName` keeps the ID.

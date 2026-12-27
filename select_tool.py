@@ -296,6 +296,11 @@ def unfinished_to_ask_about(project):
         return []
 
 
+def resolve_state():
+    with ops.LOCK:
+        return ops.connection_state()
+
+
 def session(timeline_id):
     with ops.LOCK:
         project = ops.get_project()
@@ -308,6 +313,7 @@ def session(timeline_id):
         newer = ops.newer_timeline(project, timeline)
         return {
             "project": project.GetName(),
+            "project_id": project.GetUniqueId(),
             "timeline": timeline_id,
             "timelines": [{"id": t.GetUniqueId(), "name": t.GetName()} for t in ops.all_timelines(project)],
             **shown,
@@ -332,6 +338,15 @@ def decide(body):
 
 
 def create(body):
+    try:
+        return create_if_unchanged(body)
+    except TypeError as error:
+        if ops.is_from_stopped_resolve(error):
+            raise ops.ClosedDuringCreation() from error
+        raise
+
+
+def create_if_unchanged(body):
     with MUST_FINISH, ops.LOCK, only_creation():
         project = ops.get_project()
         original = ops.get_timeline(project, body["timeline"])
@@ -417,9 +432,13 @@ class Handler(BaseHTTPRequestHandler):
             action()
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
+        except ops.NoSuchTimeline as error:
+            self.reply({"error": str(error)}, status=404)
         except ops.ResolveError as error:
             self.reply({"error": str(error)}, status=409)
         except Exception as error:
+            if ops.is_from_stopped_resolve(error):
+                return self.reply({"error": str(ops.NotConnected())}, status=409)
             self.reply({"error": "%s: %s" % (type(error).__name__, error)}, status=500)
 
     def do_GET(self):
@@ -433,6 +452,8 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
             self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/resolve":
+            self.reply(resolve_state())
         elif url.path == "/api/session":
             self.reply(session(query.get("timeline")))
         elif url.path == "/api/strip":
