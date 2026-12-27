@@ -280,7 +280,10 @@ class PageTest(test_server.ServerTest):
         self.log.close()
 
     def set_project(self, project):
-        (self.folder / "project").write_text(project)
+        """Python may read the file at any time, so it must never see an empty one."""
+        new = self.folder / "project.new"
+        new.write_text(project)
+        new.replace(self.folder / "project")
 
     def tell(self, command):
         self.app.stdin.write(command + "\n")
@@ -589,6 +592,8 @@ class PageTest(test_server.ServerTest):
         self.assertFalse(self.tell("creating"))
         (self.folder / "slow").unlink()
         self.return_to_clip("c")
+        # If a message covers the page just as the clips appear, the app does all of this again.
+        self.js("cover(); await load(data.timeline, tellNotCreated, 'c', data.project_id)")
         self.see_cut_creation()
         self.js("$('#cancel').click()")
         self.wait_until(lambda: (self.data / "unfinished timelines.json").read_text() == "{}", "The answer was not saved")

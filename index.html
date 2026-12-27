@@ -465,9 +465,10 @@ function askCreate(changed) {
   tell(`Create "${data.next}"?`, lines, () => runCreate(shown));
 }
 
-// The app calls load with this after Python stopped during a creation, or right after one that failed.
+// The app calls load with this after Python stopped during a creation, or right after one that failed. A dialog that is open by
+// then says it already, because cover() closes every question.
 function tellNotCreated(isLoaded) {
-  if (isLoaded) tell('The timeline was not created', ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']);
+  if (isLoaded && !$('#dialog').open) tell('The timeline was not created', ['Rejectotron 3000 stopped and has started again. Your original timeline did not change.']);
 }
 
 // Sends exactly what the question was about, so Python can tell whether the timeline changed since.
