@@ -111,7 +111,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
 
-`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes and the notice in the About window. It needs `rsvg-convert`. It does not start the app and does not need Resolve.
+`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
 
 ### After a Resolve update
 

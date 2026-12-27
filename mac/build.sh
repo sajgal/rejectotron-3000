@@ -56,5 +56,6 @@ echo "Built $app"
 mkdir "$work/image"
 ditto "$app" "$work/image/Rejectotron 3000.app"
 ln -s /Applications "$work/image/Applications"
-hdiutil create -quiet -volname "Rejectotron 3000" -srcfolder "$work/image" -format UDZO "$image"
+# Not -quiet, because that hides the reason of a failure too.
+hdiutil create -volname "Rejectotron 3000" -srcfolder "$work/image" -format UDZO "$image" >/dev/null
 echo "Built $image"

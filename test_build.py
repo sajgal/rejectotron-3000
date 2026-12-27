@@ -42,18 +42,20 @@ class DiskImageTest(unittest.TestCase):
         done = build(folder, "--release")
         if done.returncode:
             raise AssertionError(done.stdout)
-        cls.volume = folder / "volume"
+        volume = folder / "volume"
         image = folder / "build" / "release" / "Rejectotron-3000.dmg"
-        # hdiutil attach sometimes fails with "Resource temporarily unavailable" while other parts of test_all.py do the same.
-        subprocess.run(["diskutil", "image", "attach", "--nobrowse", "--readOnly", "--mountPoint", cls.volume, image], stdout=subprocess.DEVNULL, check=True)
-        cls.addClassCleanup(subprocess.run, ["diskutil", "quiet", "eject", cls.volume], check=True)
         cls.app = folder / "copied" / "Rejectotron 3000.app"
-        subprocess.run(["ditto", cls.volume / "Rejectotron 3000.app", cls.app], check=True)
+        # hdiutil attach sometimes fails with "Resource temporarily unavailable" while other parts of test_all.py do the same.
+        subprocess.run(["diskutil", "image", "attach", "--nobrowse", "--readOnly", "--mountPoint", volume, image], stdout=subprocess.DEVNULL, check=True)
+        try:
+            cls.on_image = {path.name: path.is_symlink() and os.readlink(path) for path in volume.iterdir() if path.name[0] != "."}
+            subprocess.run(["ditto", volume / "Rejectotron 3000.app", cls.app], check=True)
+        finally:
+            subprocess.run(["diskutil", "quiet", "eject", volume], check=True)
         cls.info = plistlib.loads((cls.app / "Contents" / "Info.plist").read_bytes())
 
     def test_the_image_holds_the_app_and_a_shortcut_to_applications(self):
-        self.assertEqual({"Rejectotron 3000.app", "Applications"}, {path.name for path in self.volume.iterdir() if path.name[0] != "."})
-        self.assertEqual("/Applications", os.readlink(self.volume / "Applications"))
+        self.assertEqual({"Rejectotron 3000.app": False, "Applications": "/Applications"}, self.on_image)
 
     def test_the_app_has_the_public_identifier_and_version(self):
         self.assertEqual("io.github.sajgal.rejectotron3000", self.info["CFBundleIdentifier"])
@@ -68,7 +70,7 @@ class DiskImageTest(unittest.TestCase):
         sizes = {"icon_%dx%d%s.png" % (size, size, scale) for size in (16, 32, 128, 256, 512) for scale in ("", "@2x")}
         self.assertEqual(sizes, {path.name for path in icons.iterdir()})
 
-    def test_the_about_window_has_the_independence_notice(self):
+    def test_the_program_has_the_independence_notice(self):
         program = (self.app / "Contents" / "MacOS" / self.info["CFBundleExecutable"]).read_bytes()
         self.assertIn(NOTICE.encode(), program)
 
