@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try the page in the app's own web view, with Page.swift, Quitting.swift, ResolveCheck.swift and a stand-in for Resolve.
+"""Try the page in the app's own web view, with Page.swift, Screen.swift, Quitting.swift, ResolveCheck.swift and a stand-in for Resolve.
 
 You see no window. Resolve is not needed.
 
@@ -73,11 +73,12 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   timelines          project ID -> the ID of its timeline that the check asks about
 #   answer JSON        Python has answered the check. The answer is the title of the message in place of the page, or null
 #   click              the user clicks "Show the open timeline"
-#   cover              a message appears in place of the page
 #   creating           whether a clean timeline is being created
 #   quit               the user chooses Quit. The app's side ends if the app would
 #   title              the title of the message in place of the page, or null
-#   closed             Resolve is closed. The answer is the text of the message in place of the page
+#   text               the text of that message, or null
+#   closed             Resolve is closed, so a message appears in place of the page
+#   stop               Python has stopped
 #   reload             what Reload in the right-click menu does
 #   crash              end WebKit's process for the page
 #   return             the user comes back to the window
@@ -89,32 +90,21 @@ import WebKit
 
 let app = App.shared as! App
 app.setActivationPolicy(.prohibited) // No Dock icon, and it can never take the focus.
-let page = Page()
+let screen = Screen()
+let page = screen.page
 // WebKit plays a video only in a window. This one is outside every screen.
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 860), styleMask: .borderless, backing: .buffered, defer: false)
 window.contentView = page.web
 window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
 window.orderFrontRegardless()
 var check = ResolveCheck()
-var title: String?
 var creating = false
-let quitting = Quitting()
-app.quitting = quitting
-page.onCreation = {
-    creating = $0 == .started
-    quitting.creationChanged(to: $0)
-}
+app.quitting = screen.quitting
 // As in AppDelegate, the page is not in the window while a message is.
-quitting.onWait = {
-    window.contentView = NSView()
-    title = Message.finishing.title
-}
-quitting.onStay = {
-    window.contentView = page.web
-    title = nil
-}
+screen.onChange = { window.contentView = $0 == nil ? page.web : NSView() }
+screen.onCreating = { creating = $0 }
 final class Delegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { quitting.reply() }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { screen.quitting.reply() }
 }
 let delegate = Delegate()
 app.delegate = delegate
@@ -144,7 +134,7 @@ func answer(_ value: Any) {
             let address = part[1].split(separator: " ").map(String.init)
             await untilStarted { page.open(port: Int(address[0])!, secret: address[1]) }
             answer(true)
-        case "show": page.show(project: part[1]); answer(true)
+        case "show": screen.show(.ready(project: part[1])); answer(true)
         case "timelines": answer(page.timelines)
         case "answer":
             let decoder = JSONDecoder()
@@ -153,26 +143,21 @@ func answer(_ value: Any) {
             if !page.isOutdated(found) {
                 let process = ResolveProcess(id: 1, age: 100)
                 if let next = check.next(version: "22", process: process, answer: found, now: ProcessInfo.processInfo.systemUptime) {
-                    page.show(next)
-                    title = next.message?.title
+                    screen.show(next)
                 }
                 if let timeline = found.timeline, let listId = found.listId { page.compare(timeline: timeline, listId: listId) }
             }
-            answer(title ?? NSNull())
-        case "click":
-            page.showOpenTimeline(project: part[1])
-            title = nil
-            answer(true)
-        case "cover": page.cover(); answer(true)
+            answer(screen.message?.title ?? NSNull())
+        case "click": answer(screen.showOpenTimeline())
         case "creating": answer(creating)
         case "quit":
             // Like a click in the menu, it does not come from the main queue. That queue would wait until the app may quit.
             RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { app.terminate(nil) } }
             answer(true)
-        case "title": answer(title ?? NSNull())
-        case "closed":
-            page.show(.closed)
-            answer(page.explain(ResolveCase.closed.message)!.text)
+        case "title": answer(screen.message?.title ?? NSNull())
+        case "text": answer(screen.message?.text ?? NSNull())
+        case "closed": screen.show(.closed); answer(true)
+        case "stop": screen.stop(Message(title: "Stopped", text: "Sorry.")); answer(true)
         case "return": page.checkAgain(); answer(true)
         case "opened": answer(opened)
         case "reload": await untilStarted { _ = page.web.reload() }; answer(true)
@@ -215,7 +200,7 @@ class PageTest(test_server.ServerTest):
         cls.driver = Path(folder.name) / "page-driver"
         main = Path(folder.name) / "main.swift"
         main.write_text(DRIVER)
-        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "Quitting.swift", "ResolveCheck.swift", "TestLog.swift")]
+        sources = [ROOT / "mac" / "app" / name for name in ("Page.swift", "Quitting.swift", "ResolveCheck.swift", "Screen.swift", "TestLog.swift")]
         target = ["-swift-version", "6", "-target", "arm64-apple-macos15.0", "-D", "TEST_BUILD"]
         subprocess.run(["swiftc", *target, *sources, main, "-o", cls.driver], check=True)
         cls.real_program = Path(folder.name) / "make-preview"
@@ -287,11 +272,11 @@ class PageTest(test_server.ServerTest):
 
     def test_each_project_returns_to_its_clip_after_a_message(self):
         self.show_clip("one", 2)
-        self.tell("cover")
+        self.tell("closed")
         self.assertIsNone(self.look()["clip"])
         self.show_clip("two", 1)
         for project, clip in (("one", "c"), ("two", "b")):
-            self.tell("cover")
+            self.tell("closed")
             self.set_project(project)
             self.tell("show " + project)
             self.wait_for_clip(clip)
@@ -299,11 +284,11 @@ class PageTest(test_server.ServerTest):
 
     def test_timeline_that_is_read_after_a_message_appeared_is_dropped(self):
         self.show_clip("one", 2)
-        self.tell("cover")
+        self.tell("closed")
         (self.folder / "hold").touch()
         self.tell("show one")
         self.wait_until((self.folder / "reading").exists, "The timeline is not being read")
-        self.tell("cover")
+        self.tell("closed")
         (self.folder / "hold").unlink()
         answers = "return performance.getEntriesByType('resource').filter(e => e.name.includes('/api/session') && e.responseEnd).length"
         self.wait_until(lambda: self.js(answers) == 2, "The answer did not arrive")
@@ -329,9 +314,9 @@ class PageTest(test_server.ServerTest):
 
     FINISHING = "Finishing your clean timeline"
 
-    def quit_during_creation(self, pause="slow", *clips):
-        """The user rejects clip b, starts a creation and chooses Quit before it is done. The file "pause" says where it waits.
-        With clips, the timeline is edited just before."""
+    def start_creation(self, pause="slow", *clips):
+        """The user rejects clip b and starts a creation. The file "pause" says where it waits. With clips, the timeline is edited
+        just before."""
         self.show_clip("one", 1)
         self.js("decide('no'); askCreate()")
         if clips:
@@ -339,6 +324,10 @@ class PageTest(test_server.ServerTest):
         (self.folder / pause).touch()
         self.js("$('#go').click()")
         self.wait_until(lambda: self.tell("creating"), "The app does not know about the creation")
+
+    def quit_during_creation(self, pause="slow", *clips):
+        """The user chooses Quit before the creation is done."""
+        self.start_creation(pause, *clips)
         self.tell("quit")
         self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
 
@@ -376,12 +365,28 @@ class PageTest(test_server.ServerTest):
         self.wait_until(self.dialog, "There is no error")
         self.tell("show one")
         closed = "Open Resolve, then open your project and its timeline."
-        self.assertEqual(self.tell("closed"), "The timeline was not created. " + closed)
+        self.tell("closed")
+        self.assertEqual(self.tell("text"), "The timeline was not created. " + closed)
         self.js("window.fetch = realFetch")
         self.tell("show one")
         self.wait_for_clip("c")
         self.assertEqual(self.dialog()[0], "The timeline was not created")
-        self.assertEqual(self.tell("closed"), closed)
+        self.tell("closed")
+        self.assertEqual(self.tell("text"), closed)
+
+    def stop_during_creation(self):
+        self.tell("stop")
+        self.assertEqual((self.tell("title"), self.tell("text")), ("Stopped", "The timeline was not created. Sorry."))
+        self.assertFalse(self.tell("creating"))
+        self.assertIsNone(self.app.poll())
+
+    def test_stop_of_python_during_a_creation_says_that_there_is_no_timeline(self):
+        self.start_creation()
+        self.stop_during_creation()
+
+    def test_app_stays_open_if_python_stops_while_it_waits_to_quit(self):
+        self.quit_during_creation()
+        self.stop_during_creation()
 
     def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
         self.quit_during_creation("hold", "a", "b", "c")
@@ -562,7 +567,7 @@ class PageTest(test_server.ServerTest):
             with self.subTest(what):
                 self.edit(*"abcd")
                 self.js("busy = false")
-                self.tell("cover")
+                self.tell("closed")
                 self.show_clip("one", 1)
                 (self.folder / "reading").unlink(missing_ok=True)
                 self.edit("a", "c", "d")
@@ -582,12 +587,12 @@ class PageTest(test_server.ServerTest):
         for way in ("message", "question"):
             with self.subTest(way):
                 self.edit(*"abcd")
-                self.tell("cover")
+                self.tell("closed")
                 self.tell("show one")
                 self.wait_until(lambda: self.look()["clip"], "The clips are not shown")
                 self.js("show(2)")
                 if way == "message":
-                    self.tell("cover")
+                    self.tell("closed")
                     self.edit("a", "b", "d")
                     self.tell("show one")
                 else:
@@ -698,7 +703,7 @@ class PageTest(test_server.ServerTest):
         (self.folder / "deleted").touch()
         late = self.ask_resolve()
         self.tell("answer " + late)
-        self.tell("click one")
+        self.tell("click")
         self.assertIsNone(self.tell("answer " + late))  # The check had asked before the click.
         self.wait_for_timeline("second-of-one")
         self.assertIsNone(self.tell("answer " + late))
@@ -737,7 +742,7 @@ class PageTest(test_server.ServerTest):
         (self.folder / "deleted").touch()
         self.assertEqual(self.check(), self.DELETED)
         self.set_project("two")
-        self.tell("click one")
+        self.tell("click")
         self.wait_until(lambda: self.last_event().endswith("page: not read"), "The page does not drop the read")
         self.assertIsNone(self.check())
         self.wait_for_timeline("second-of-two")

@@ -5,14 +5,12 @@ import SwiftUI
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private static let downloadPage = URL(string: "https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion")!
 
-    let quitting = Quitting()
+    let screen = Screen()
     private var window: NSWindow!
-    private let page = Page()
+    private var page: Page { screen.page }
     private let watcher = ResolveWatcher()
     /// Nil until Resolve runs for the first time, because Python comes with Resolve.
     private var server: PythonServer?
-    private var message: Message?
-    private var lastCase: ResolveCase?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let first = FirstCopy.find() {
@@ -35,18 +33,13 @@ import SwiftUI
         NSApp.activate()
 
         page.onStarted = { [weak self] in self?.watcher.checkNow() }
-        page.onCreation = { [weak self] in self?.creationChanged(to: $0) }
-        quitting.onWait = { [weak self] in
-            self?.show(message: .finishing)
-            self?.bringToFront() // The window may be in the Dock or hidden.
-        }
-        quitting.onStay = { [weak self] in
-            self?.show(message: self?.lastCase?.message)
-            NSApp.requestUserAttention(.informationalRequest)
-        }
+        screen.onChange = { [weak self] in self?.show(message: $0) }
+        screen.onCreating = { [weak self] in self?.watcher.isPaused = $0 }
+        screen.onWait = { [weak self] in self?.bringToFront() } // The window may be in the Dock or hidden.
+        screen.onStay = { NSApp.requestUserAttention(.informationalRequest) }
         page.onOpen = { NSWorkspace.shared.open($0) }
         watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
-        watcher.onCase = { [weak self] in self?.show($0) }
+        watcher.onCase = { [weak self] in self?.screen.show($0) }
         watcher.onList = { [weak self] in self?.page.compare(timeline: $0, listId: $1) }
         watcher.start()
     }
@@ -59,7 +52,7 @@ import SwiftUI
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         testLog("quit: asked, \(quitReason)")
-        return quitting.reply()
+        return screen.quitting.reply()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -75,19 +68,7 @@ import SwiftUI
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(deletePreviews(_:)) || (message == nil && server != nil)
-    }
-
-    private func show(_ found: ResolveCase) {
-        if found != lastCase { testLog("case: \(found)") }
-        lastCase = found
-        page.show(found)
-        show(message: page.explain(found.message))
-    }
-
-    private func creationChanged(to state: CreationState) {
-        quitting.creationChanged(to: state)
-        watcher.isPaused = state == .started
+        item.action != #selector(deletePreviews(_:)) || (screen.message == nil && server != nil)
     }
 
     private func bringToFront() {
@@ -99,8 +80,6 @@ import SwiftUI
 
     /// Shows a message in place of the page, or the page if there is none.
     private func show(message: Message?) {
-        guard message != self.message else { return }
-        self.message = message
         if let message {
             window.contentView = NSHostingView(rootView: MessageView(message: message) { [weak self] in self?.clicked($0) })
         } else {
@@ -114,16 +93,8 @@ import SwiftUI
         case .openDownloadPage: NSWorkspace.shared.open(Self.downloadPage)
         case .openResolve: watcher.openResolve()
         case .showResolve: watcher.showResolve()
-        case .showOpenTimeline: showOpenTimeline()
+        case .showOpenTimeline: if screen.showOpenTimeline() { watcher.lookForOpenTimeline() }
         }
-    }
-
-    /// The page shows at once that it reads, because the next check can take seconds.
-    private func showOpenTimeline() {
-        guard case .deleted(let project) = lastCase else { return }
-        page.showOpenTimeline(project: project)
-        show(.ready(project: project))
-        watcher.lookForOpenTimeline()
     }
 
     private func askPython(resolve: URL) async -> ResolveAnswer? {
@@ -153,9 +124,7 @@ import SwiftUI
     /// Python does not run, so the state of Resolve does not matter any more.
     private func stop(_ message: Message) {
         watcher.stop()
-        if watcher.isPaused { creationChanged(to: .notCreated) } // The page may not have reported it yet.
-        page.cover()
-        show(message: page.explain(message))
+        screen.stop(message)
     }
 
     /// For the test log: who asked the app to quit. macOS gives a reason at a logout, a restart and a shutdown.

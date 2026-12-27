@@ -105,7 +105,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Quitting.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 
