@@ -15,7 +15,7 @@ import Foundation
 
     /// Nil until the first start, and after a stop.
     private(set) var server: PythonServer?
-    /// Python stopped too often, so it starts again only after tryAgain().
+    /// Python stopped too often, so it starts again only after tryAgain(), or when start() has a reason to start over.
     private(set) var hasGivenUp = false
     /// The copy of Resolve whose Python was started last. Nil until the first start.
     private(set) var resolve: ResolveCopy?

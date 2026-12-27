@@ -598,7 +598,7 @@ class PageTest(test_server.ServerTest):
         self.write_program(self.folder / "ends", "#!/bin/bash")
         self.tell_python(self.folder / "ends")
         tested = self.newest_tested()
-        for version, title in ((tested + "0", self.INCOMPATIBLE % (tested + "0")), ("100.1", self.INCOMPATIBLE % "100.1"), (tested, self.STOPPED)):
+        for version, title in ((tested + ".1", self.INCOMPATIBLE % (tested + ".1")), ("100.1", self.INCOMPATIBLE % "100.1"), (tested, self.STOPPED)):
             with self.subTest(version):
                 self.tell("resolve " + version)
                 self.app_check()
