@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE, throwaway. Three layouts of the "Resolve isn't ready" screens: ?variant=A|B|C&state=missing|old|closed|starting|blocked|timeline
+     Chosen on 2026-12-27: A. The separate screen for the free version was dropped, because the app cannot tell it from the setting being off.
+     It never contacts Resolve. The states are fake. Colours come from the real index.html. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prototype: Resolve isn't ready</title>
+<style>
+:root{color-scheme:dark;--bg:#161616;--panel:#202020;--line:#343434;--text:#e8e8e8;--dim:#a0a0a0;--yes:#5fbf7a;--no:#d9695f;--warn:#e0b050;--focus:#f2f2f2}
+*{box-sizing:border-box}body{margin:0;height:100vh;background:var(--bg);color:var(--text);font:17px/1.5 -apple-system,system-ui,sans-serif}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 18px;cursor:pointer}
+button.main{background:var(--text);color:#111;font-weight:600}:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+h1{font-size:28px;line-height:1.25;margin:0 0 12px;text-wrap:balance}p{margin:0 0 12px}ol{margin:0 0 12px;padding-left:1.4em}li{margin:0 0 8px}
+.dim{color:var(--dim);font-size:15px}.act{margin:22px 0 16px}
+.A{height:100%;display:grid;place-items:center}.A>div{width:min(56ch,88vw)}
+.B{height:100%;display:grid;place-items:center}.B>div{width:min(640px,90vw)}.B h1{font-size:22px}
+.B ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.B ul>li{margin:0;padding:14px 4px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:34px 1fr}
+.B .ok i{color:var(--yes)}.B .bad i{color:var(--warn)}.B .later{color:#777}.B i{font-style:normal;font-weight:700}.B .more{grid-column:2;margin-top:8px}
+.C{height:100%;display:grid;grid-template-columns:1fr 1fr}.C .l{padding:0 48px;align-self:center}.C .r{background:#0c0c0c;display:grid;place-items:center;padding:28px}
+.mock{width:100%;max-width:430px;background:#28282e;border:1px solid #444;border-radius:8px;font-size:14px;overflow:hidden}.mock b{display:block;text-align:center;padding:8px;border-bottom:1px solid #444}
+.mock div{padding:9px 16px}.mock .hit{outline:3px solid var(--warn);outline-offset:-3px;border-radius:6px}
+#bar{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#fff;color:#111;border-radius:99px;padding:4px 10px;font-size:13px;display:flex;gap:8px;align-items:center}
+#bar button,#bar select{background:none;border:0;color:#111;padding:4px 8px;font:inherit}
+</style></head><body><div id="app" style="height:100%"></div><div id="bar"></div>
+<script>
+const wait='Your clips appear here when Resolve is ready.';
+const S={
+missing:{at:0,h:"DaVinci Resolve Studio is not installed",p:["Rejectotron 3000 needs version 21.1 or later of Resolve Studio. The free version does not work."],b:"Open the download page",mock:["blackmagicdesign.com","DaVinci Resolve Studio","*Download for Mac"]},
+old:{at:1,h:"Update DaVinci Resolve",p:["You have version 20.3.2. Rejectotron 3000 needs version 21.1 or later."],b:"Open the download page",mock:["blackmagicdesign.com","DaVinci Resolve Studio","*Download for Mac"]},
+closed:{at:2,h:"DaVinci Resolve is closed",p:["Open Resolve, then open your project and its timeline."],b:"Open Resolve",mock:["Dock","Finder","*DaVinci Resolve"]},
+starting:{at:2,h:"Waiting for DaVinci Resolve",p:["Resolve is starting. This can take a minute."],b:null,mock:["DaVinci Resolve","Loading"]},
+blocked:{at:3,h:"Resolve does not let Rejectotron 3000 connect",p:["Change one setting in Resolve:"],ol:["Open DaVinci Resolve > Preferences.","Go to System > General.","Set \"External scripting using\" to Local, then click Save."],foot:"If the setting is not there, you may have the free version. Rejectotron 3000 needs Resolve Studio.",b:"Show Resolve",mock:["Preferences: System > General","Other settings","*External scripting using: Local"]},
+timeline:{at:4,h:"Open a timeline in Resolve",p:["Open your project, then double-click the timeline you want to go through."],b:"Show Resolve",mock:["Media Pool","Footage","*Holiday cut"]}};
+const steps=["Resolve is installed","Version 21.1 or later","Resolve is open","Resolve lets other apps connect","A timeline is open"];
+const q=new URLSearchParams(location.search);let v=q.get('variant')||'A',s=q.get('state')||'blocked';
+const body=x=>x.p.map(t=>`<p>${t}</p>`).join('')+(x.ol?`<ol>${x.ol.map(t=>`<li>${t}</li>`).join('')}</ol>`:'')+(x.foot?`<p class="dim">${x.foot}</p>`:'');
+const act=x=>`<div class="act">${x.b?`<button class="main">${x.b}</button>`:''}</div><p class="dim">${wait}</p>`;
+const V={A:x=>`<div class="A"><div><h1>${x.h}</h1>${body(x)}${act(x)}</div></div>`,
+B:x=>`<div class="B"><div><h1>Getting ready</h1><ul>${steps.map((t,n)=>n<x.at?`<li class="ok"><i>✓</i>${t}</li>`:n>x.at?`<li class="later"><i>${n+1}</i>${t}</li>`:`<li class="bad"><i>${n+1}</i><b>${x.h}</b><div class="more">${body(x)}${act(x)}</div></li>`).join('')}</ul></div></div>`,
+C:x=>`<div class="C"><div class="l"><h1>${x.h}</h1>${body(x)}${act(x)}</div><div class="r"><div class="mock"><b>${x.mock[0]}</b>${x.mock.slice(1).map(t=>t[0]=='*'?`<div class="hit">${t.slice(1)}</div>`:`<div>${t}</div>`).join('')}</div></div></div>`};
+const names={A:'One message',B:'Checklist',C:'Message and picture'};
+function draw(){app.innerHTML=V[v](S[s]);bar.innerHTML=`<button id=pv aria-label="Previous">←</button>${v} (${names[v]})<button id=nx aria-label="Next">→</button><select>${Object.keys(S).map(k=>`<option ${k==s?'selected':''}>${k}`).join('')}</select>`;
+pv.onclick=()=>go(-1);nx.onclick=()=>go(1);bar.querySelector('select').onchange=e=>{s=e.target.value;draw()};bar.hidden=q.has('shot');bar.style.display=q.has('shot')?'none':'';
+history.replaceState(0,'',`?variant=${v}&state=${s}${q.has('shot')?'&shot':''}`)}
+const go=d=>{v='ABC'[('ABC'.indexOf(v)+d+3)%3];draw()};
+addEventListener('keydown',e=>{if(e.target.tagName!='SELECT'){if(e.key=='ArrowLeft')go(-1);if(e.key=='ArrowRight')go(1)}});draw();
+</script></body></html>
