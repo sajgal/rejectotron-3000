@@ -23,6 +23,7 @@ A written spec, `.scratch/mac-app/spec.md`, for a free, publicly downloadable Sa
 - [Can a signed Mac app run Resolve's Python?](issues/01-run-resolve-python-from-a-signed-app.md): yes on paper and in a partial test, outside the App Sandbox. The start command needs a small fix, and nothing may be written inside the app.
 - [What can replace the Homebrew ffmpeg?](issues/02-ways-to-make-previews-without-homebrew-ffmpeg.md): AVFoundation or a minimal LGPL ffmpeg. The first can read Blackmagic RAW through Blackmagic's extensions, the second reads MXF. Both still need a test on real footage.
 - [How can a free Mac app be distributed and updated?](issues/03-ways-to-distribute-and-update.md): a notarized disk image on GitHub Releases with Sparkle is the recommended route. It costs 99 USD a year.
+- [Does the name Savinci carry a trademark risk?](issues/04-risk-of-the-name-savinci.md): yes, open risks from Blackmagic's DaVinci marks and from a pending Slovak application for the same word, SAVinci.
 
 ## Not yet specified
 
