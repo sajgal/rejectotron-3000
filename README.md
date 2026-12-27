@@ -45,3 +45,17 @@ The button works once you have rejected at least one clip:
 - Gaps you left on purpose are closed too.
 - The moving preview is made from the original file and has no grade. The frame strip comes from Resolve and has the grade.
 - Previews are kept in `data/previews`, up to 5 GB. You can delete that folder at any time.
+
+## Test after a Resolve update
+
+With Resolve open, run:
+
+```bash
+python3 test_resolve.py
+```
+
+It makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. Do not use Resolve while it runs.
+
+It stops without changing anything if it cannot switch projects safely: when a render is running, when Live Save is off, when other people can work in the open project, or when the open project was never saved and is not empty. An open project that is empty and was never saved is replaced by a new empty one, because Resolve does not keep it.
+
+`--only TEXT` runs the checks with that text in their title. `--clips 500` only measures a clean timeline from 500 clips.

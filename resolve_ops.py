@@ -9,8 +9,71 @@ sys.path.append("/Library/Application Support/Blackmagic Design/DaVinci Resolve/
 LOCK = threading.RLock()
 
 
+# Every Resolve function that this file and select_tool.py use, by the kind of object that has it.
+# test_resolve.py fails if the code uses a function that is not listed here.
+REQUIRED_FUNCTIONS = {
+    "Resolve": ["GetProjectManager"],
+    "ProjectManager": ["GetCurrentProject"],
+    "Project": [
+        "GetCurrentTimeline",
+        "GetMediaPool",
+        "GetName",
+        "GetTimelineByIndex",
+        "GetTimelineCount",
+        "GetTimelineFromUniqueId",
+        "SetCurrentTimeline",
+    ],
+    "MediaPool": ["DeleteTimelines"],
+    "Timeline": [
+        "DeleteClips",
+        "DeleteMarkersByColor",
+        "DuplicateTimeline",
+        "GetItemListInTrack",
+        "GetItemsByUniqueIds",
+        "GetName",
+        "GetSettings",
+        "GetStartFrame",
+        "GetTrackCount",
+        "GetUniqueId",
+        "MoveItems",
+        "SetTrackLock",
+    ],
+    "TimelineItem": [
+        "ExportThumbnails",
+        "GetCDL",
+        "GetClipColor",
+        "GetClipEnabled",
+        "GetEnd",
+        "GetFades",
+        "GetFlagList",
+        "GetFusionCompCount",
+        "GetLinkedItems",
+        "GetMarkers",
+        "GetMediaPoolItem",
+        "GetName",
+        "GetNodeGraph",
+        "GetProperties",
+        "GetSourceAudioChannelMapping",
+        "GetSourceEndFrame",
+        "GetSourceStartFrame",
+        "GetSpeed",
+        "GetStart",
+        "GetTrackTypeAndIndex",
+        "GetType",
+        "GetUniqueId",
+    ],
+    "MediaPoolItem": ["GetClipProperty"],
+    "Graph": ["GetLUT", "GetNodeLabel", "GetNumNodes"],
+}
+
+
 class ResolveError(Exception):
     pass
+
+
+def missing_functions(kind, thing):
+    """Names from REQUIRED_FUNCTIONS that this object does not have. hasattr says True for any name, so ask dir()."""
+    return sorted(set(REQUIRED_FUNCTIONS[kind]) - set(dir(thing)))
 
 
 def get_project():

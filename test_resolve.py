@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""Try the code against the running DaVinci Resolve Studio, in a test project made for it.
+
+Run: python3 test_resolve.py
+
+Add a check by writing a function with @check. It gets a Bench and fails by raising, usually through expect().
+"""
+import argparse
+import ast
+import re
+import struct
+import sys
+import tempfile
+import time
+import traceback
+import wave
+from pathlib import Path
+
+import resolve_ops as ops
+import select_tool
+
+TEST_PROJECT = "Rejectotron 3000 test"
+# Everything the script makes in the test project starts with this. It refuses a project that holds anything else.
+PREFIX = "Rejectotron check"
+PREFERENCES = Path.home() / "Library/Preferences/Blackmagic Design/DaVinci Resolve/config.user.xml"
+FPS = 24
+
+checks = []
+
+
+def check(title):
+    def add(function):
+        checks.append((title, function))
+        return function
+
+    return add
+
+
+def expect(what, actual, expected):
+    """Fail if they differ. In dicts, name only the entries that differ."""
+    if isinstance(actual, dict) and isinstance(expected, dict) and actual.keys() == expected.keys():
+        for key in expected:
+            expect("%s > %s" % (what, key), actual[key], expected[key])
+    elif actual != expected:
+        raise AssertionError("%s\n  expected: %r\n  got:      %r" % (what, expected, actual))
+
+
+# --- Checks ---------------------------------------------------------------
+
+
+@check("Every Resolve function in the code is on the list of required functions")
+def list_is_complete(bench):
+    used = set()
+    for module in (ops, select_tool):
+        tree = ast.parse(Path(module.__file__).read_text())
+        imported = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and re.match(r"[A-Z][a-z]", node.attr):
+                if not (isinstance(node.value, ast.Name) and node.value.id in imported):
+                    used.add(node.attr)
+    listed = {name for names in ops.REQUIRED_FUNCTIONS.values() for name in names}
+    expect("Used in the code but not on the list", sorted(used - listed), [])
+    expect("On the list but not used in the code", sorted(listed - used), [])
+
+
+@check("Resolve has every required function")
+def functions_exist(bench):
+    timeline = bench.example()
+    item = ops.judged_items(timeline)[0]
+    things = {
+        "Resolve": bench.resolve,
+        "ProjectManager": bench.manager,
+        "Project": bench.project,
+        "MediaPool": bench.project.GetMediaPool(),
+        "Timeline": timeline,
+        "TimelineItem": item,
+        "MediaPoolItem": item.GetMediaPoolItem(),
+        "Graph": item.GetNodeGraph(),
+    }
+    expect("Kinds of objects", sorted(things), sorted(ops.REQUIRED_FUNCTIONS))
+    expect("Missing functions", {k: m for k, m in ((k, ops.missing_functions(k, t)) for k, t in things.items()) if m}, {})
+
+
+@check("Reads the clips of a timeline")
+def reads_clips(bench):
+    timeline = bench.example()
+    page = select_tool.session(timeline.GetUniqueId())
+    expect("Project", page["project"], TEST_PROJECT)
+    expect(
+        "Start, seconds and speed of each clip",
+        [(c["start"], c["seconds"], c["speed"]) for c in page["clips"]],
+        [(0, 2, 100), (48, 1, 100), (72, 2, 100), (144, 1, 100), (192, 1, 200), (216, 1, 100), (240, 2, 100)],
+    )
+    expect("Items that are not judged", page["others"], 2)
+    first = select_tool.clips[page["clips"][0]["id"]]
+    expect("File of the first clip", Path(first["path"]).name, bench.film_path.name)
+    expect("Source frames of the first clip", first["source"], [0, 48])
+    expect("Frame rate of the first clip", first["fps"], FPS)
+    expect("Clip IDs are unique", len({c["id"] for c in page["clips"]}), 7)
+
+
+@check("Renders the still frames of a clip")
+def renders_still_frames(bench):
+    timeline = bench.example()
+    clip = ops.judged_items(timeline)[0].GetUniqueId()
+    layout = select_tool.strip(timeline.GetUniqueId(), clip)
+    picture = select_tool.strips[clip][0]
+    expect("Start of the picture, which is a JPEG", picture[:3], b"\xff\xd8\xff")
+    if layout["columns"] * layout["rows"] < 6 or layout["width"] < 6:
+        raise AssertionError("Expected at least 6 frames, got %r" % layout)
+
+
+@check("Finds and makes version names")
+def version_names(bench):
+    pool = bench.project.GetMediaPool()
+    base = PREFIX + " Cut"
+    made = {name: pool.CreateEmptyTimeline(name) for name in (base, base + " v2", base + " v10", base + "ting v30")}
+    expect("Next name", ops.next_version_name(bench.project, base), base + " v11")
+    expect("Next name from a version", ops.next_version_name(bench.project, base + " v2"), base + " v11")
+    for name in (base, base + " v2"):
+        newer = ops.newer_timeline(bench.project, made[name])
+        expect("Newer than '%s'" % name, newer and newer.GetName(), base + " v10")
+    expect("Newer than the newest", ops.newer_timeline(bench.project, made[base + " v10"]), None)
+
+
+@check("Creates a clean timeline and leaves the original as it was")
+def creates_clean_timeline(bench):
+    original = bench.example()
+    before = bench.picture_of(original)
+    clips = select_tool.session(original.GetUniqueId())["clips"]
+    #         yes, no, skipped, no, yes, skipped, no
+    answers = ["yes", "no", None, "no", "yes", None, "no"]
+    for clip, answer in zip(clips, answers):
+        if answer:
+            select_tool.decide({"timeline": original.GetUniqueId(), "clip": clip["id"], "value": answer})
+
+    started = time.monotonic()
+    result = select_tool.create({"timeline": original.GetUniqueId()})
+    bench.say("Creating the clean timeline took %.1f seconds: 7 clips, 3 rejected." % (time.monotonic() - started))
+
+    expect("Name", result["name"], original.GetName() + " v1")
+    expect("Clips kept", result["kept"], 4)
+    clean = ops.get_timeline(bench.project, result["timeline"])
+    expect("Open timeline", bench.project.GetCurrentTimeline().GetUniqueId(), result["timeline"])
+    start = clean.GetStartFrame()
+
+    def places(kind):
+        items = [i for n in range(1, clean.GetTrackCount(kind) + 1) for i in clean.GetItemListInTrack(kind, n) or []]
+        return [(i.GetStart() - start, i.GetEnd() - start, i.GetSourceStartFrame()) for i in items]
+
+    # The kept clips in their order without gaps. The last one has no sound. The other tracks are empty.
+    expect("Video on the clean timeline", places("video"), [(0, 48, 0), (48, 96, 20), (96, 120, 0), (120, 144, 90)])
+    expect("Audio on the clean timeline", [p[:2] for p in places("audio")], [(0, 48), (48, 96), (96, 120)])
+    kept = ops.judged_items(clean)
+    expect("Linked audio of each clip", [len(ops.linked_audio(i)) for i in kept], [1, 1, 1, 0])
+    expect("Clip color of the skipped clip", kept[1].GetClipColor(), "Orange")
+    expect("Speed of the last yes clip", kept[2].GetSpeed()["Percentage"], 200)
+    expect("Timeline markers", clean.GetMarkers(), {})
+
+    page = select_tool.session(result["timeline"])
+    ids = [c["id"] for c in page["clips"]]
+    expect("Decisions that carry over", page["decisions"], {ids[0]: "yes", ids[2]: "yes"})
+    newer = select_tool.session(original.GetUniqueId())["newer"]
+    expect("Newer version of the original", newer and newer["id"], result["timeline"])
+    expect("The original timeline", bench.picture_of(original), before)
+
+
+def times_a_long_timeline(bench, count):
+    """Not a normal check, because it is slow. Runs with --clips."""
+    original = bench.timeline("long", [dict(at=n * 24, start=n % 90, frames=24) for n in range(count)])
+    rejected = {i.GetUniqueId() for i in ops.judged_items(original)[::3]}
+    before = bench.picture_of(original)
+    started = time.monotonic()
+    clean, kept = ops.create_clean_timeline(bench.project, original, rejected)
+    took = time.monotonic() - started
+    bench.say("Creating the clean timeline took %.1f seconds: %d clips, %d rejected." % (took, count, len(rejected)))
+    expect("Clips on the clean timeline", len(ops.judged_items(clean)), count - len(rejected))
+    expect("Gaps on the clean timeline", ops.find_gaps(clean), [])
+    expect("The original timeline", bench.picture_of(original), before)
+
+
+# --- What the checks work with --------------------------------------------
+
+
+class Bench:
+    """The open test project, its generated media, and helpers to build timelines in it."""
+
+    def __init__(self, resolve, manager, project, folder):
+        self.resolve = resolve
+        self.manager = manager
+        self.project = project
+        self.film_path = folder / (PREFIX + " film.mov")
+        self.music_path = folder / (PREFIX + " music.wav")
+        write_film(self.film_path)
+        write_music(self.music_path)
+        self.film = self.music = None
+
+    @staticmethod
+    def say(text):
+        print("      " + text, flush=True)
+
+    def assert_open(self):
+        """Another project may have been opened by hand while the script runs."""
+        current = self.manager.GetCurrentProject()
+        if not current or current.GetUniqueId() != self.project.GetUniqueId():
+            raise Stop("The test project is no longer open in Resolve, so the script stopped.")
+
+    def import_media(self):
+        pool = self.project.GetMediaPool()
+        found = pool.ImportMedia([str(self.film_path), str(self.music_path)]) or []
+        media = {i.GetName(): i for i in found}
+        self.film, self.music = media.get(self.film_path.name), media.get(self.music_path.name)
+        if not self.film or not self.music:
+            raise Stop("Resolve could not import the generated test clips.")
+
+    def empty(self):
+        """Delete everything the script made in the test project."""
+        self.assert_open()
+        pool = self.project.GetMediaPool()
+        timelines = ops.all_timelines(self.project)
+        if timelines and not pool.DeleteTimelines(timelines):
+            raise Stop("Resolve could not delete the timelines in the test project.")
+        clips = pool.GetRootFolder().GetClipList()
+        if clips and not pool.DeleteClips(clips):
+            raise Stop("Resolve could not delete the test clips in the test project.")
+
+    def timeline(self, name, places):
+        """A new open timeline from dicts with at, start and frames, and maybe track, kind and media.
+
+        Kind 1 is only the picture and kind 2 is only the sound.
+        """
+        timeline = self.project.GetMediaPool().CreateEmptyTimeline("%s %s" % (PREFIX, name))
+        ops.open_timeline(self.project, timeline)
+        for kind in ("video", "audio"):
+            while timeline.GetTrackCount(kind) < 2:
+                timeline.AddTrack(kind, *(["stereo"] if kind == "audio" else []))
+        rows = []
+        for place in places:
+            row = {
+                "mediaPoolItem": place.get("media", self.film),
+                "startFrame": place["start"],
+                "endFrame": place["start"] + place["frames"],
+                "recordFrame": timeline.GetStartFrame() + place["at"],
+                "trackIndex": place.get("track", 1),
+            }
+            if "kind" in place:
+                row["mediaType"] = place["kind"]
+            rows.append(row)
+        if len(self.project.GetMediaPool().AppendToTimeline(rows) or []) < len(rows):
+            raise Stop("Resolve could not build the test timeline.")
+        return timeline
+
+    def example(self):
+        """Seven clips with two gaps, clip 5 at double speed and clip 6 without sound, plus a video clip on track 2 and locked music on audio track 2.
+
+        Clip:    1      2      3        gap      4        gap      5        6        7
+        Frames:  0-48   48-72  72-120   120-144  144-168  168-192  192-216  216-240  240-288
+        """
+        timeline = self.timeline(
+            "example",
+            [
+                dict(at=0, start=0, frames=48),
+                dict(at=48, start=60, frames=24),
+                dict(at=72, start=20, frames=48),
+                dict(at=144, start=10, frames=24),
+                dict(at=192, start=0, frames=24),
+                dict(at=216, start=90, frames=24, kind=1),
+                dict(at=240, start=30, frames=48),
+                dict(at=60, start=0, frames=36, track=2, kind=1),
+                dict(at=12, start=0, frames=260, track=2, kind=2, media=self.music),
+            ],
+        )
+        items = ops.judged_items(timeline)
+        done = [
+            items[4].SetSpeed({"Percentage": 200.0}),
+            items[2].SetClipColor("Orange"),
+            items[2].AddMarker(5, "Blue", "On the clip", "", 1),
+            items[2].SetCDL({"NodeIndex": 1, "Slope": "1.2 1 1", "Offset": "0 0 0", "Power": "1 1 1", "Saturation": "0.5"}),
+            timeline.AddMarker(100, "Red", "On the timeline", "", 1),
+            timeline.SetTrackLock("audio", 2, True),
+        ]
+        if not all(done):
+            raise Stop("Resolve could not prepare the test timeline: %r" % done)
+        return timeline
+
+    def picture_of(self, timeline):
+        """Everything that must stay the same on the original timeline."""
+        ops.open_timeline(self.project, timeline)
+        return {
+            "name": timeline.GetName(),
+            "start": timeline.GetStartFrame(),
+            "markers": timeline.GetMarkers(),
+            "clips": ops.fingerprints(self.project, timeline),
+            "tracks": {
+                (kind, n): (
+                    timeline.GetIsTrackLocked(kind, n),
+                    timeline.GetIsTrackEnabled(kind, n),
+                    [
+                        (i.GetUniqueId(), i.GetName(), i.GetStart(), i.GetEnd(), i.GetSourceStartFrame(), i.GetSourceEndFrame())
+                        for i in timeline.GetItemListInTrack(kind, n) or []
+                    ],
+                )
+                for kind in ("video", "audio", "subtitle")
+                for n in range(1, timeline.GetTrackCount(kind) + 1)
+            },
+        }
+
+
+def write_music(path):
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(48000)
+        out.writeframes(b"\x00\x04\x00\x04" * 48000 * 15)
+
+
+def write_film(path, width=320, height=180, frames=120):
+    """A QuickTime film, uncompressed 4:2:2 with 16-bit mono sound, that gets brighter with every frame."""
+    rate = 48000
+    video = b"".join(bytes((128, 20 + n, 128, 20 + n)) * (width * height // 2) for n in range(frames))
+    audio = b"\x00\x04" * (rate // FPS * frames)
+
+    def atom(kind, *parts):
+        body = b"".join(parts)
+        return struct.pack(">I4s", len(body) + 8, kind) + body
+
+    def full(kind, *parts):
+        return atom(kind, bytes(4), *parts)
+
+    matrix = struct.pack(">9I", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+    seconds = frames // FPS
+    first = 8 + 12 + 8  # the ftyp atom and the mdat header come before the first frame
+
+    def track(number, is_video, scale, samples, size, offset, header, entry):
+        length = seconds * scale
+        table = atom(
+            b"stbl",
+            full(b"stsd", struct.pack(">I", 1), entry),
+            full(b"stts", struct.pack(">III", 1, samples, length // samples)),
+            full(b"stsc", struct.pack(">IIII", 1, 1, samples, 1)),
+            full(b"stsz", struct.pack(">II", size, samples)),
+            full(b"stco", struct.pack(">II", 1, offset)),
+        )
+        data = atom(b"dinf", full(b"dref", struct.pack(">I", 1), atom(b"url ", b"\0\0\0\1")))
+        shape = struct.pack(">II", width << 16, height << 16) if is_video else bytes(8)
+        return atom(
+            b"trak",
+            atom(
+                b"tkhd",
+                struct.pack(">IIIIII", 7, 0, 0, number, 0, seconds * 600),
+                bytes(8),
+                struct.pack(">HHHH", 0, 0, 0 if is_video else 0x100, 0),
+                matrix,
+                shape,
+            ),
+            atom(
+                b"mdia",
+                full(b"mdhd", struct.pack(">IIIIHH", 0, 0, scale, length, 0, 0)),
+                full(b"hdlr", b"mhlr", b"vide" if is_video else b"soun", bytes(13)),
+                atom(b"minf", header, data, table),
+            ),
+        )
+
+    picture = atom(
+        b"2vuy",
+        bytes(6),
+        struct.pack(">HHHIIIHHIIIH", 1, 0, 0, 0, 0, 0, width, height, 72 << 16, 72 << 16, 0, 1),
+        bytes(32),
+        struct.pack(">Hh", 16, -1),
+    )
+    sound = atom(b"sowt", bytes(6), struct.pack(">HHHIHHHHI", 1, 0, 0, 0, 1, 16, 0, 0, rate << 16))
+    movie = atom(
+        b"moov",
+        full(b"mvhd", struct.pack(">IIIIIH", 0, 0, 600, seconds * 600, 0x10000, 0x100), bytes(10), matrix, bytes(24), struct.pack(">I", 3)),
+        track(1, True, FPS, frames, width * height * 2, first, atom(b"vmhd", b"\0\0\0\1", bytes(8)), picture),
+        track(2, False, rate, len(audio) // 2, 2, first + len(video), full(b"smhd", bytes(4)), sound),
+    )
+    path.write_bytes(atom(b"ftyp", b"qt  ", bytes(4), b"qt  ") + atom(b"mdat", video, audio) + movie)
+
+
+# --- Switching projects ---------------------------------------------------
+
+
+class Stop(Exception):
+    """The script cannot go on."""
+
+
+def live_save_is_on():
+    """With Live Save, Resolve writes every change at once, so an open project has nothing unsaved.
+
+    Without it, LoadProject writes the unsaved changes of the open project to disk without asking.
+    Resolve updates this file as soon as the preferences are saved. Seen in 21.2.2.
+    """
+    try:
+        return "<IsProjectLiveSaveEnabled>true</IsProjectLiveSaveEnabled>" in PREFERENCES.read_text()
+    except OSError:
+        return False
+
+
+def is_empty(project):
+    root = project.GetMediaPool().GetRootFolder()
+    return not project.GetTimelineCount() and not root.GetClipList() and not root.GetSubFolderList()
+
+
+def reason_to_stay(manager, project):
+    """Why the script must not switch away from this project, or None if it is safe."""
+    if project.IsRenderingInProgress():
+        return "It is rendering."
+    saved = manager.GetProjectAttributesInCurrentFolder().get(project.GetName())
+    if not saved:
+        # Resolve drops a project that was never saved. That loses nothing if it is empty.
+        return None if is_empty(project) else "It was never saved, or it is in another folder of the Project Manager."
+    if saved.get("liveCollaborationMode") != "single_user":
+        return "Other people can work in it."
+    if not live_save_is_on():
+        return "Live Save is off in Resolve's preferences, so it may have changes that are not saved."
+    return None
+
+
+def load(manager, name):
+    """The project with this name, open, or None. Resolve raises or returns None if there is no such project."""
+    try:
+        manager.LoadProject(name)
+    except Exception:
+        return None
+    project = manager.GetCurrentProject()
+    return project if project and project.GetName() == name else None
+
+
+def folder_path(manager):
+    """Names of the open Project Manager folder and its parents, from the top. The same folder is open afterwards."""
+    names = []
+    while manager.GetCurrentFolder():
+        names.insert(0, manager.GetCurrentFolder())
+        if not manager.GotoParentFolder():
+            break
+    open_folder(manager, names)
+    return names
+
+
+def open_folder(manager, names):
+    manager.GotoRootFolder()
+    for name in names:
+        if not manager.OpenFolder(name):
+            raise Stop("Resolve could not open the folder '%s' in the Project Manager." % name)
+
+
+class Place:
+    """The project, its folder, the timeline and the page that were open before."""
+
+    def __init__(self, resolve, manager, project):
+        self.resolve, self.manager = resolve, manager
+        self.name, self.id = project.GetName(), project.GetUniqueId()
+        self.folder = folder_path(manager)
+        self.was_saved = self.name in manager.GetProjectListInCurrentFolder()
+        timeline = project.GetCurrentTimeline()
+        self.timeline = timeline and timeline.GetUniqueId()
+        self.page = resolve.GetCurrentPage()
+
+    def go_back(self):
+        current = self.manager.GetCurrentProject()
+        if not current or current.GetUniqueId() != self.id:
+            # LoadProject looks only in the open folder, and the open folder can change while the checks run.
+            open_folder(self.manager, self.folder)
+            project = load(self.manager, self.name)
+            if not project and not self.was_saved:
+                project = self.manager.CreateProject(self.name)
+            elif not project or project.GetUniqueId() != self.id:
+                raise Stop("Could not open your project '%s' again. Open it in Resolve yourself." % self.name)
+            if self.timeline and project.GetCurrentTimeline().GetUniqueId() != self.timeline:
+                ops.open_timeline(project, ops.get_timeline(project, self.timeline))
+        if self.page and self.resolve.GetCurrentPage() != self.page:
+            self.resolve.OpenPage(self.page)
+
+
+def open_test_project(manager):
+    current = manager.GetCurrentProject()
+    if current.GetName() != TEST_PROJECT:
+        reason = reason_to_stay(manager, current)
+        if reason:
+            raise Stop(
+                "The project '%s' is open and the script does not switch away from it. %s\n"
+                "Nothing was changed. Save your work, open a new empty project, then run this again."
+                % (current.GetName(), reason)
+            )
+    manager.GotoRootFolder()
+    exists = TEST_PROJECT in manager.GetProjectListInCurrentFolder()
+    project = load(manager, TEST_PROJECT) if exists else manager.CreateProject(TEST_PROJECT)
+    if not project:
+        raise Stop("Resolve could not open the test project.")
+    root = project.GetMediaPool().GetRootFolder()
+    foreign = [i.GetName() for i in root.GetClipList() + root.GetSubFolderList() if not i.GetName().startswith(PREFIX)]
+    if foreign:
+        raise Stop("The project '%s' holds things this script did not make: %s" % (TEST_PROJECT, ", ".join(foreign)))
+    if not exists and not project.SetSettings({"timelineFrameRate": str(FPS)}):
+        raise Stop("Resolve could not set the frame rate of the test project.")
+    return project
+
+
+def run_checks(bench, selected):
+    failed = 0
+    for title, function in selected:
+        bench.empty()
+        bench.import_media()
+        try:
+            function(bench)
+        except Stop:
+            raise
+        except Exception as error:
+            failed += 1
+            print("FAIL  %s" % title)
+            text = str(error) if isinstance(error, AssertionError) else traceback.format_exc().strip()
+            bench.say(text.replace("\n", "\n      "))
+        else:
+            print("ok    %s" % title, flush=True)
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", metavar="TEXT", help="run only the checks with this text in their title")
+    parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips")
+    args = parser.parse_args()
+    selected = [c for c in checks if not args.only or args.only.lower() in c[0].lower()]
+    if args.clips:
+        selected = [("Creates a clean timeline from %d clips" % args.clips, lambda b: times_a_long_timeline(b, args.clips))]
+    if not selected:
+        sys.exit("No check has '%s' in its title." % args.only)
+
+    before = None
+    try:
+        ops.get_project()  # stops with the usual message if Resolve cannot be reached
+        import DaVinciResolveScript as dvr
+
+        resolve = dvr.scriptapp("Resolve")
+        manager = resolve.GetProjectManager()
+        print("DaVinci Resolve %s" % resolve.GetVersionString())
+        before = Place(resolve, manager, manager.GetCurrentProject())
+        with tempfile.TemporaryDirectory() as folder:
+            select_tool.DATA = Path(folder)  # decisions of the test timelines do not belong in data/
+            try:
+                bench = Bench(resolve, manager, open_test_project(manager), Path(folder))
+                try:
+                    failed = run_checks(bench, selected)
+                finally:
+                    bench.empty()
+            finally:
+                before.go_back()
+    except (Stop, ops.ResolveError) as error:
+        sys.exit("STOPPED  %s" % error)
+    print("%d of %d checks passed." % (len(selected) - failed, len(selected)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
