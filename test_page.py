@@ -473,6 +473,58 @@ class PageTest(test_server.ServerTest):
         self.js("decide('yes')")
         self.wait_until(lambda: (self.data / "timeline-of-one.json").exists(), "The new Python does not save")
 
+    def controls(self):
+        """The labels of the buttons for sound, preview speed and the overview, and whether the overview is open."""
+        return self.js("return [...['#sound', '#speed', '#toggle'].map(id => $(id).firstChild.data), !$('#grid').hidden]")
+
+    def test_sound_speed_and_overview_stay_after_a_restart(self):
+        self.show_clip_by_app("one", 0)
+        self.assertEqual(self.controls(), ["Sound on", "1x", "Overview", False])
+        self.js("$('#sound').click(); $('#speed').click()")
+        self.assertEqual(self.controls(), ["Sound off", "1.5x", "Overview", False])
+        self.crash_python()
+        shutil.copy(self.real_film, self.film)  # Only now can the clip play, so the test makes no sound.
+        self.return_to_clip("a")
+        self.assertEqual(self.controls(), ["Sound off", "1.5x", "Overview", False])
+        self.wait_until_it_plays()
+        self.assertEqual(self.js("return [$('#video').muted, $('#video').playbackRate]"), [True, 1.5])
+        self.js("$('#speed').click(); $('#toggle').click()")
+        self.crash_python()
+        self.return_to_clip("a")
+        self.assertEqual(self.controls(), ["Sound off", "2x", "Review", True])
+        self.js("$('#toggle').click()")
+        self.crash_python()
+        self.return_to_clip("a")
+        self.assertEqual(self.controls(), ["Sound off", "2x", "Overview", False])
+
+    def test_overview_stays_only_in_the_project_where_it_was_open(self):
+        self.show_clip_by_app("one", 2)
+        self.js("$('#toggle').click()")
+        self.set_project("two")
+        self.app_check()
+        self.wait_for_timeline("timeline-of-two")
+        self.js("show(1)")
+        self.crash_python()
+        self.return_to_clip("b")
+        self.assertEqual(self.controls()[2:], ["Overview", False])
+        self.set_project("one")
+        self.app_check()
+        self.wait_for_timeline("timeline-of-one")
+        self.assertEqual(self.look()["clip"], "c")
+        self.assertEqual(self.controls()[2:], ["Review", True])
+
+    def test_clip_without_a_saved_decision_comes_back_in_review(self):
+        """The decision about the last clip opens the overview."""
+        self.show_clip_by_app("one", len(CLIPS) - 1)
+        process, _ = self.tell("running")
+        os.kill(process, signal.SIGSTOP)
+        self.js("decide('no')")
+        self.assertEqual(self.controls()[2:], ["Review", True])
+        self.crash_python()
+        self.return_to_clip(CLIPS[-1]["id"])
+        self.assertEqual(self.controls()[2:], ["Overview", False])
+        self.assertEqual(self.decisions(), {})
+
     STOPPED = "Rejectotron 3000 stopped working."
 
     def test_message_appears_after_three_restarts_until_the_user_tries_again(self):

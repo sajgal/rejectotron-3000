@@ -211,7 +211,10 @@ function refresh() {
     $('#' + v).classList.toggle('on', decision(clip) === v);
     $('#' + v).setAttribute('aria-pressed', decision(clip) === v);
   }
-  if (isShown) tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null, yes, no });
+  tellPlace();
+}
+function tellPlace() {
+  if (isShown) tellApp('place', { project: data.project_id, timeline: data.timeline, clip: data.clips[now]?.id ?? null, view, yes: count('yes'), no: count('no') });
 }
 
 function note(text, button, onClick) {
@@ -399,6 +402,7 @@ function setView(next) {
   if (lastPlaces.has(data.timeline)) lastPlaces.get(data.timeline).view = view;
   $('#toggle').firstChild.data = view === 'grid' ? 'Review' : 'Overview';
   if (view === 'review') return show(now);
+  tellPlace();
   loadToken++;
   $('#video').pause();
   $('#grid').replaceChildren(...data.clips.map(makeTile));
@@ -526,9 +530,9 @@ function warnIfOlder(ask) {
 
 // The report is called once the timeline is read or could not be read, and may open a dialog.
 // With a report, only the yellow bar warns about an older version. The same goes for a return to a clip.
-// The app passes the clip where the user was, or null. If that timeline is gone, the next check of the app says what to show.
-// It also passes the project that its check found open. If another one is open by now, this counts as gone too.
-async function load(timeline, report, clip, project) {
+// The app passes the clip where the user was and the view, or null. If that timeline is gone, the next check of the app says what
+// to show. It also passes the project that its check found open. If another one is open by now, this counts as gone too.
+async function load(timeline, report, clip, project, savedView) {
   const read = ++reads;
   loadToken++;
   dialogs = [];
@@ -559,7 +563,7 @@ async function load(timeline, report, clip, project) {
   drawBar();
   const first = data.clips.findIndex(c => !decision(c)), last = findPlace(clip);
   // refresh() replaces this.
-  const lastView = lastPlaces.get(data.timeline)?.view ?? view;
+  const lastView = lastPlaces.get(data.timeline)?.view ?? savedView ?? view;
   now = Math.max(0, last < 0 ? first : last);
   refresh();
   nameProject(isOtherProject);
@@ -670,7 +674,18 @@ $('#yes').onclick = () => decide('yes');
 $('#no').onclick = () => decide('no');
 $('#back').onclick = () => show(now - 1);
 $('#skip').onclick = () => show(now + 1);
-$('#sound').onclick = () => { soundOn = !soundOn; $('#video').muted = !soundOn; $('#sound').firstChild.data = soundOn ? 'Sound on' : 'Sound off'; };
+// The app keeps what the user changed while it is open, and calls this after it has loaded the page again.
+function useSettings(sound, speed) {
+  soundOn = sound;
+  previewSpeed = speed;
+  $('#sound').firstChild.data = soundOn ? 'Sound on' : 'Sound off';
+  $('#speed').firstChild.data = previewSpeed + 'x';
+}
+function changeSettings(sound, speed) {
+  useSettings(sound, speed);
+  tellApp('settings', { sound, speed });
+}
+$('#sound').onclick = () => { changeSettings(!soundOn, previewSpeed); $('#video').muted = !soundOn; };
 // Click or drag on the progress bar to jump. The click must not also pause the video.
 const seek = e => {
   const video = $('#video'), box = $('#progress').getBoundingClientRect();
@@ -685,8 +700,7 @@ $('#progress').onclick = e => e.stopPropagation();
   requestAnimationFrame(drawProgress);
 })();
 $('#speed').onclick = () => {
-  previewSpeed = { 1: 1.5, 1.5: 2, 2: 1 }[previewSpeed];
-  $('#speed').firstChild.data = previewSpeed + 'x';
+  changeSettings(soundOn, { 1: 1.5, 1.5: 2, 2: 1 }[previewSpeed]);
   setRate();
 };
 $('#note button').addEventListener('click', e => e.stopPropagation()); // It must not also pause the video.

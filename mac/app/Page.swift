@@ -13,6 +13,13 @@ import WebKit
     private struct Place {
         let timeline: String
         let clip: String?
+        /// The name that the page uses for the review or the overview.
+        var view: String?
+    }
+
+    private struct Settings {
+        let sound: Bool
+        let speed: Double
     }
 
     /// A decision that Python has not answered yet.
@@ -33,6 +40,8 @@ import WebKit
         case decided
         case reading
         case place
+        /// The user has changed the sound or the preview speed.
+        case settings
         case read
         case notRead = "not read"
         case creating
@@ -52,6 +61,8 @@ import WebKit
 
     /// The place in each project, by the ID of the project. It is kept while the app is open.
     private var places: [String: Place] = [:]
+    /// What the user chose last, or nil for the defaults of the page. It is kept while the app is open.
+    private var settings: Settings?
     /// The oldest is first.
     private var unanswered: [UnansweredDecision] = []
     /// The Python that runs, once it is ready.
@@ -154,8 +165,9 @@ import WebKit
         needsTimeline = true
         isReading = true
         let place = places[project]
-        call("load(timeline, wasCreationCut ? tellNotCreated : undefined, clip, project)",
-             ["wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project])
+        call("load(timeline, wasCreationCut ? tellNotCreated : undefined, clip, project, view)",
+             ["wasCreationCut": wasCreationCut, "timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull(), "project": project,
+              "view": place?.view ?? NSNull()])
     }
 
     /// Forgets the deleted timeline of this project and shows the one that is open in Resolve.
@@ -218,6 +230,7 @@ import WebKit
             isReading = false
             needsTimeline = true
             returnToUnanswered()
+            if let settings { call("useSettings(sound, speed)", ["sound": settings.sound, "speed": settings.speed]) }
             creationChanged(to: .unknown)
             onStarted?()
         case .noAnswer:
@@ -227,7 +240,7 @@ import WebKit
         case .deciding:
             guard let number = body["number"] as? Int, let project = body["project"] as? String,
                   let timeline = body["timeline"] as? String, let clip = body["clip"] as? String else { return }
-            unanswered.append(UnansweredDecision(number: number, project: project, place: Place(timeline: timeline, clip: clip)))
+            unanswered.append(UnansweredDecision(number: number, project: project, place: Place(timeline: timeline, clip: clip, view: "review")))
         case .decided:
             unanswered.removeAll { $0.number == body["number"] as? Int }
         case .reading:
@@ -235,7 +248,10 @@ import WebKit
         case .place:
             guard let project = body["project"] as? String, let timeline = body["timeline"] as? String else { return }
             shownProject = project
-            places[project] = Place(timeline: timeline, clip: body["clip"] as? String)
+            places[project] = Place(timeline: timeline, clip: body["clip"] as? String, view: body["view"] as? String)
+        case .settings:
+            guard let sound = body["sound"] as? Bool, let speed = body["speed"] as? Double else { return }
+            settings = Settings(sound: sound, speed: speed)
         case .read:
             isReading = false
             needsTimeline = isCovered
