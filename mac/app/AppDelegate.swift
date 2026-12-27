@@ -2,10 +2,11 @@ import AppKit
 import WebKit
 
 /// The window with the page, and the Python server behind it.
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var window: NSWindow!
     private var web: WKWebView!
     private let server = PythonServer()
+    private var showsPage = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let configuration = WKWebViewConfiguration()
@@ -43,6 +44,15 @@ import WebKit
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// The page asks Python to delete them, because it also has to load the clip on screen again.
+    @objc func deletePreviews(_ sender: Any?) {
+        web.evaluateJavaScript("deletePreviews(); null")
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(deletePreviews(_:)) || showsPage
+    }
+
     private func openPage(port: Int, secret: String) {
         let cookie = HTTPCookie(properties: [
             .name: "secret",
@@ -52,6 +62,7 @@ import WebKit
             .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
             HTTPCookiePropertyKey("HttpOnly"): "TRUE",
         ])!
+        showsPage = true
         web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [web] in
             web!.load(URLRequest(url: URL(string: "http://localhost:\(port)/")!))
         }
@@ -62,6 +73,7 @@ import WebKit
         func escaped(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         }
+        showsPage = false
         web.loadHTMLString("""
             <body style="margin: 0; height: 100vh; display: grid; place-items: center; background: #161616; color: #e8e8e8;
                          font: 14px/1.4 -apple-system; text-align: center">

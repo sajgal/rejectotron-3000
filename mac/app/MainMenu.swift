@@ -35,6 +35,8 @@ import AppKit
         item("Quit Rejectotron 3000", #selector(NSApplication.terminate(_:)), "q"),
     ])
     add("File", [
+        item("Delete Previews", #selector(AppDelegate.deletePreviews(_:))),
+        .separator(),
         item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
     ])
     add("Edit", [

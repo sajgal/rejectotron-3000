@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="folder for the decisions")
     parser.add_argument("--previews", type=Path, required=True, help="folder for the previews")
+    parser.add_argument("--preview-program", type=Path, required=True, help="the program that makes the previews")
     args = parser.parse_args()
 
     secret = sys.stdin.buffer.readline().decode().strip()
@@ -32,6 +33,7 @@ def main():
 
     select_tool.DATA = args.data
     select_tool.PREVIEWS = args.previews
+    select_tool.PREVIEW_PROGRAM = args.preview_program
     server = select_tool.make_server(0, secret)  # Port 0: macOS picks a free one.
     threading.Thread(target=stop_with_app, args=[server], daemon=True).start()
     print("READY %d" % server.server_port, flush=True)

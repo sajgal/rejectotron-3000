@@ -208,16 +208,38 @@ async function show(index) {
     [...$('#strip').children].forEach((cell, n) => paint(cell, s, n));
   }).catch(() => {}).then(() => { if (current() && data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {}); });
 
+  playWhenReady(clip, current);
+}
+
+async function playWhenReady(clip, current, again = false) {
   const want = data.clips.slice(now, now + 7).map(c => c.id).join(',');
   while (current() && view === 'review') {
     let preview;
     try { preview = await api('/api/previews?want=' + want); }
     catch (error) { if (current()) note(error.message); return; }
     if (!current()) return;
-    if (preview.state === 'ready') return play(clip);
+    if (preview.state === 'ready') {
+      // A preview can disappear while it plays. The second time, the cause is something else.
+      $('#video').onerror = () => {
+        if (!current()) return;
+        if (again) return note('No playback: The preview could not be read.');
+        $('#poster').hidden = false;
+        $('#progress').hidden = true;
+        note('Preparing preview');
+        playWhenReady(clip, current, true);
+      };
+      return play(clip);
+    }
     if (preview.state === 'failed') return note('No playback: ' + preview.error);
     await new Promise(r => setTimeout(r, 400));
   }
+}
+
+// The app calls this from File > Delete Previews.
+async function deletePreviews() {
+  try { await api('/api/previews/delete', {}); }
+  catch (error) { return tell('The previews were not deleted', [error.message]); }
+  if (data?.clips.length && view === 'review' && !busy && $('#message').hidden) show(now);
 }
 
 // The clip's own speed in Resolve times the chosen preview speed. Reversed clips play forwards here.

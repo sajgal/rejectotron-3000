@@ -509,9 +509,9 @@ def write_music(path):
         out.writeframes(tone(220, 15, 2))
 
 
-def write_film(path):
+def write_film(path, width=320, height=180, frames=120):
     """A QuickTime film, uncompressed 4:2:2 with a quiet mono tone. A white bar moves right, and the rest gets brighter."""
-    width, height, frames, rate = 320, 180, 120, SOUND_RATE
+    rate = SOUND_RATE
 
     def frame(n):
         # Two pixels at a time. The bar is 32 pixels wide and moves 4 pixels in each frame.

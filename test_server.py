@@ -5,14 +5,18 @@ Run: python3 test_server.py
 """
 import http.client
 import json
+import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from test_resolve import write_film
 
 ROOT = Path(__file__).resolve().parent
 SECRET = "5e" * 32
@@ -48,6 +52,47 @@ def create_clean_timeline(project, original, rejected, remember, forget):
     return "clean-1", "Cut v1", {"c1": "n1"}
 """
 
+# A stand-in for Resolve. Its open timeline has the clips in clips.json.
+CLIPS_IN_RESOLVE = """
+class Timeline:
+    GetUniqueId = lambda self: "timeline-1"
+    GetName = lambda self: "Cut"
+
+class Project:
+    GetUniqueId = lambda self: "project-1"
+    GetName = lambda self: "Project"
+    GetCurrentTimeline = lambda self: Timeline()
+
+def get_project():
+    return Project()
+
+def all_timelines(project):
+    return [Timeline()]
+
+def judged_items(timeline):
+    import json, pathlib
+    return json.loads((pathlib.Path(__file__).parent.parent / "clips.json").read_text())
+
+def clip_info(timeline, item):
+    return {"name": item["id"], "start": 0, "seconds": 1, "speed": 100, "source": [10, 34], "fps": 24.0, **item}
+
+def other_items_count(timeline):
+    return 0
+"""
+
+# A stand-in for the preview program. The film says what it does. It writes its arguments into the preview.
+# Each run adds a line to "runs" next to the films.
+PREVIEW_PROGRAM = """#!/bin/bash
+film=$1 preview=${@: -1}
+echo "start $(basename "$film")" >> "$(dirname "$film")/runs"
+echo "$@" > "$preview"
+echo "$@" > "$preview.sb-eb010713-DLmZGD"
+case $(cat "$film") in
+  slow) exec sleep 30 ;;
+  code*) echo "a warning" >&2; echo "the reason" >&2; exit "$(sed 's/code //' "$film")" ;;
+esac
+"""
+
 
 class ServerTest(unittest.TestCase):
     """Each test gets its own copy of the code in one folder, laid out as in the app."""
@@ -60,14 +105,23 @@ class ServerTest(unittest.TestCase):
         self.code.mkdir()
         for name in ("select_tool.py", "resolve_ops.py", "index.html", "mac/__main__.py"):
             shutil.copy(ROOT / name, self.code)
+        self.environment = dict(os.environ)
         self.data = self.folder / "support"
         self.previews = self.folder / "caches" / "previews"
         self.data.mkdir()  # Swift creates both folders before it starts Python.
         self.previews.mkdir(parents=True)
+        self.program = self.folder / "make-preview"
+        self.write_program(self.program, PREVIEW_PROGRAM)
 
-    def run_python(self, *arguments):
+    @staticmethod
+    def write_program(path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def run_python(self, *arguments, **options):
         process = subprocess.Popen(
             [sys.executable, "-B", *map(str, arguments)],
+            **options,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -84,7 +138,8 @@ class ServerTest(unittest.TestCase):
         return process
 
     def start_app(self, first_line=SECRET):
-        process = self.run_python(self.code, "--data", self.data, "--previews", self.previews)
+        arguments = ["--data", self.data, "--previews", self.previews, "--preview-program", self.program]
+        process = self.run_python(self.code, *arguments, env=self.environment)
         process.stdin.write(first_line + "\n")
         process.stdin.flush()
         return process
@@ -166,7 +221,7 @@ class AppTest(ServerTest):
         self.assertFalse((self.code / "data").exists())
 
     def test_start_deletes_only_half_made_previews(self):
-        for name in ("half.part", "whole.mp4"):
+        for name in ("half.part", "half.part.sb-eb010713-DLmZGD", "whole.mp4"):
             (self.previews / name).touch()
         self.ready_app()
         self.assertEqual([f.name for f in self.previews.iterdir()], ["whole.mp4"])
@@ -226,18 +281,244 @@ class AppTest(ServerTest):
         self.assertEqual(self.unfinished(), {})
 
 
+class PreviewTest(ServerTest):
+    cookie = "secret=" + SECRET
+
+    def open_clips(self, **films):
+        """Start the app on a timeline with these clips. Each has a film with this text, or none if the text is None."""
+        self.films = self.folder / "films"
+        self.films.mkdir()
+        for name, text in films.items():
+            if text is not None:
+                (self.films / name).write_text(text)
+        self.start_with([{"id": name, "path": str(self.films / name)} for name in films])
+
+    def start_with(self, clips):
+        with (self.code / "resolve_ops.py").open("a") as code:
+            code.write(CLIPS_IN_RESOLVE)
+        (self.folder / "clips.json").write_text(json.dumps(clips))
+        self.process = self.ready_app()
+        status, answer = self.ask("/api/session", Cookie=self.cookie)
+        self.assertEqual(status, 200, answer)
+
+    def want(self, *clips):
+        """The state of the first clip. The app makes the previews in this order."""
+        status, answer = self.ask("/api/previews?want=" + ",".join(clips), Cookie=self.cookie)
+        self.assertEqual(status, 200, answer)
+        return json.loads(answer)
+
+    def wait_until(self, happened, message):
+        deadline = time.monotonic() + 20
+        while not happened():
+            self.assertLess(time.monotonic(), deadline, message)
+            time.sleep(0.02)
+
+    def finished(self, *clips):
+        """The state of the first clip once its preview is ready or has failed."""
+        self.wait_until(lambda: self.want(*clips)["state"] != "working", "The preview did not end")
+        return self.want(*clips)
+
+    def preview(self, clip):
+        return self.ask("/preview.mp4?clip=" + clip, Cookie=self.cookie)
+
+    def runs(self):
+        path = self.films / "runs"
+        return path.read_text().split("\n")[:-1] if path.exists() else []
+
+    def files(self):
+        return sorted(f.suffix for f in self.previews.iterdir())
+
+    def test_app_makes_previews_with_its_own_program_and_never_with_ffmpeg(self):
+        self.write_program(self.folder / "ffmpeg", "#!/bin/bash\ntouch %s/used-ffmpeg" % self.folder)
+        self.environment["PATH"] = "%s:%s" % (self.folder, self.environment["PATH"])
+        self.open_clips(a="film")
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+        status, content = self.preview("a")
+        self.assertEqual(status, 200)
+        film, first, frames, rate, _ = content.decode().split()
+        self.assertEqual((film, first, frames, float(rate)), (str(self.films / "a"), "10", "24", 24.0))
+        self.assertFalse((self.folder / "used-ffmpeg").exists())
+
+    def test_preview_leaves_no_other_file_behind(self):
+        self.open_clips(a="film")
+        self.finished("a")
+        self.assertEqual(self.files(), [".mp4"])
+
+    def test_previews_are_made_one_at_a_time_in_the_order_of_the_page(self):
+        self.open_clips(a="film", b="film", c="film")
+        self.want("c", "a", "b")
+        self.wait_until(lambda: self.files() == [".mp4"] * 3, "The previews were not made")
+        self.assertEqual(self.runs(), ["start c", "start a", "start b"])
+
+    def test_program_stops_when_its_preview_is_no_longer_wanted(self):
+        self.open_clips(a="slow", b="film")
+        self.want("a")
+        self.wait_until(self.runs, "The preview did not start")
+        self.assertEqual(self.finished("b"), {"state": "ready"})
+        self.assertEqual(self.files(), [".mp4"])
+        # The stopped preview did not fail, so it starts again when the page asks for it.
+        self.assertEqual(self.want("a"), {"state": "working"})
+        self.wait_until(lambda: self.runs() == ["start a", "start b", "start a"], "The preview did not start again")
+
+    def test_program_stops_with_the_app(self):
+        self.open_clips(a="slow")
+        self.want("a")
+        self.wait_until(self.runs, "The preview did not start")
+        running = lambda: subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True, text=True).stdout.split()
+        program = running()[0]
+        self.process.stdin.close()
+        self.assertEqual(self.process.wait(timeout=5), 0)
+        gone = lambda: subprocess.run(["ps", "-o", "stat=", "-p", program], capture_output=True, text=True).stdout.strip() in ("", "Z")
+        self.wait_until(gone, "The preview program still runs")
+
+    def test_exit_code_gives_the_reason_of_a_failure(self):
+        self.open_clips(a="code 1", b="code 3", c="code 4", d="code 5", e="code 7", gone=None)
+        reasons = {name: self.finished(name) for name in ("a", "b", "c", "d", "e")}
+        self.assertEqual({name: answer["reason"] for name, answer in reasons.items()}, {
+            "a": "other", "b": "access refused", "c": "raw extension off", "d": "raw player missing", "e": "other",
+        })
+        self.assertEqual({(answer["state"], answer["error"]) for answer in reasons.values()}, {("failed", "the reason")})
+        self.assertEqual(self.finished("gone")["reason"], "offline")
+        self.assertEqual(self.files(), [])
+
+    def test_clip_without_a_file_is_not_called_offline(self):
+        self.start_with([{"id": "title", "path": ""}])
+        self.assertEqual(self.finished("title")["reason"], "other")
+
+    def test_missing_program_is_a_failure_and_later_clips_are_still_tried(self):
+        self.program.unlink()
+        self.open_clips(a="film", b="film")
+        self.assertEqual(self.finished("a")["reason"], "other")
+        self.assertEqual(self.finished("b")["reason"], "other")
+
+    def test_oldest_previews_go_first_above_five_gigabytes(self):
+        for age, name in enumerate(("new", "middle", "old")):
+            path = self.previews / (name + ".mp4")
+            path.touch()
+            os.truncate(path, 2 * 1024 ** 3)  # Takes no space on the disk.
+            os.utime(path, (time.time() - 100 * (age + 1),) * 2)
+        self.open_clips(a="film")
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+        self.wait_until(lambda: not (self.previews / "old.mp4").exists(), "The oldest preview is still there")
+        self.assertTrue((self.previews / "new.mp4").exists())
+        self.assertTrue((self.previews / "middle.mp4").exists())
+
+    def test_preview_that_disappeared_is_made_again(self):
+        self.open_clips(a="film")
+        self.finished("a")
+        shutil.rmtree(self.previews)
+        self.assertEqual(self.preview("a")[0], 404)
+        self.assertEqual(self.want("a"), {"state": "working"})
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+        self.assertEqual(self.preview("a")[0], 200)
+
+    def test_delete_previews_stops_the_running_one_and_keeps_the_decisions(self):
+        self.open_clips(a="film", b="slow", c="film")
+        body = {"timeline": TIMELINE, "clip": "a", "value": "no"}
+        self.assertEqual(self.ask("/api/decision", body, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+        self.finished("a", "b", "c")
+        self.wait_until(lambda: self.runs() == ["start a", "start b"], "The second preview did not start")
+        self.assertEqual(self.ask("/api/previews/delete", {"all": True}, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+        self.assertEqual(self.files(), [])
+        self.assertEqual(json.loads((self.data / (TIMELINE + ".json")).read_text()), {"decisions": {"a": "no"}})
+        self.assertEqual(self.finished("a"), {"state": "ready"})
+        self.assertEqual(self.runs(), ["start a", "start b", "start a"])
+
+
+class PreviewProgramTest(unittest.TestCase):
+    """The Swift program itself, on generated films. macOS has to have the Command Line Tools."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name).resolve()
+        cls.program = cls.folder / "make-preview"
+        source = ROOT / "mac" / "preview" / "main.swift"
+        subprocess.run(["swiftc", "-swift-version", "6", "-target", "arm64-apple-macos15.0", source, "-o", cls.program], check=True)
+        cls.film = cls.folder / "film.mov"
+        write_film(cls.film, width=1280, height=720, frames=48)
+
+    def run_program(self, film, first=0, frames=24, rate=24.0, deny=None):
+        """The exit code, the last line of the errors and the path of the preview. Deny is a sandbox rule."""
+        preview = self.folder / (self.id() + ".part")
+        command = [self.program, film, first, frames, rate, preview]
+        if deny:
+            command = ["sandbox-exec", "-p", "(version 1) (allow default) (deny %s)" % deny, *command]
+        done = subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=60)
+        return done.returncode, (done.stderr.strip().splitlines() or [""])[-1], preview
+
+    def test_preview_is_small_h264_with_aac_and_has_the_length_of_the_range(self):
+        code, error, preview = self.run_program(self.film, first=12, frames=24)
+        self.assertEqual((code, error), (0, ""))
+        content = preview.read_bytes()
+        self.assertIn(b"avc1", content)
+        self.assertIn(b"mp4a", content)
+        # The picture size follows 24 bytes after "avc1", and the movie header holds its time scale and length.
+        place = content.index(b"avc1", content.index(b"stsd")) + 4 + 24
+        self.assertEqual(struct.unpack(">HH", content[place : place + 4]), (960, 540))
+        place = content.index(b"mvhd") + 4 + 12
+        scale, length = struct.unpack(">II", content[place : place + 8])
+        self.assertAlmostEqual(length / scale, 1.0, places=2)
+
+    def test_file_that_is_no_film_gives_code_1(self):
+        text = self.folder / "text.mov"
+        text.write_text("no film")
+        code, error, preview = self.run_program(text)
+        self.assertEqual(code, 1)
+        self.assertTrue(error)
+
+    def test_range_after_the_end_gives_code_1(self):
+        self.assertEqual(self.run_program(self.film, first=4800)[0], 1)
+
+    def test_refused_access_gives_code_3_and_a_file_permission_gives_code_1(self):
+        rule = '(literal "%s")' % self.film
+        self.assertEqual(self.run_program(self.film, deny="file-read-data " + rule)[0], 3)
+        locked = self.folder / "locked.mov"
+        locked.touch()
+        locked.chmod(0)
+        self.assertEqual(self.run_program(locked)[0], 1)
+
+    def test_raw_film_without_the_player_gives_code_5(self):
+        film = self.folder / "film.braw"
+        film.write_text("no film")
+        # Without this service, macOS finds no app at all.
+        without_player = 'mach-lookup (global-name "com.apple.lsd.mapdb")'
+        self.assertEqual(self.run_program(film, deny=without_player)[0], 5)
+
+
 class TerminalTest(ServerTest):
-    def test_terminal_script_has_no_secret_and_uses_its_own_data_folder(self):
+    def start_script(self):
         with socket.create_server(("127.0.0.1", 0)) as free:
             self.port = free.getsockname()[1]
-        process = self.run_python(self.code / "select_tool.py", "--no-open", "--port", self.port)
+        process = self.run_python(self.code / "select_tool.py", "--no-open", "--port", self.port, env=self.environment)
         self.assertIn("Rejectotron 3000 is running at http://localhost:%d" % self.port, process.stdout.readline())
+
+    def test_terminal_script_has_no_secret_and_uses_its_own_data_folder(self):
+        self.start_script()
         self.assertEqual(self.ask("/")[0], 200)
         body = {"timeline": TIMELINE, "clip": "c1", "value": "yes"}
         self.assertEqual(self.ask("/api/decision", body)[0], 403)
         self.assertEqual(self.ask("/", Host="example.com")[0], 403)
         self.assertEqual(self.ask("/api/decision", body, X_Select_Tool="1")[0], 200)
         self.assertTrue((self.code / "data" / (TIMELINE + ".json")).exists())
+
+    def test_terminal_script_makes_previews_with_ffmpeg(self):
+        with (self.code / "resolve_ops.py").open("a") as code:
+            code.write(CLIPS_IN_RESOLVE)
+        film = self.folder / "film.mov"
+        film.touch()
+        (self.folder / "clips.json").write_text(json.dumps([{"id": "a", "path": str(film)}]))
+        # Its exit code 3 has no special meaning, unlike the one of the app's own program.
+        self.write_program(self.folder / "ffmpeg", "#!/bin/bash\necho no luck >&2; exit 3")
+        self.environment["PATH"] = "%s:%s" % (self.folder, self.environment["PATH"])
+        self.start_script()
+        self.ask("/api/session")
+        deadline = time.monotonic() + 10
+        while (answer := json.loads(self.ask("/api/previews?want=a")[1]))["state"] == "working":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        self.assertEqual(answer, {"state": "failed", "reason": "other", "error": "no luck"})
 
 
 if __name__ == "__main__":

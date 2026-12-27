@@ -15,14 +15,17 @@ esac
 app="build/$kind/Rejectotron 3000.app"
 contents="$app/Contents"
 rm -rf "$app"
-mkdir -p "$contents/MacOS" "$contents/Resources/app"
+mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources/app"
 
 cp mac/Info.plist "$contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$identifier" "$contents/Info.plist"
 cp mac/__main__.py select_tool.py resolve_ops.py index.html "$contents/Resources/app/"
 swiftc -O -swift-version 6 -target arm64-apple-macos15.0 mac/app/*.swift -o "$contents/MacOS/Rejectotron 3000"
+swiftc -O -swift-version 6 -target arm64-apple-macos15.0 mac/preview/main.swift -o "$contents/Helpers/make-preview"
 
+# The preview program comes first, because the app's signature covers it. It needs no entitlement.
+codesign --force --sign - --options runtime --identifier "$identifier.make-preview" "$contents/Helpers/make-preview"
 # The entitlement lets the app load Sparkle, which has another signature.
 codesign --force --sign - --options runtime --entitlements mac/entitlements.plist "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
 echo "Built $app"

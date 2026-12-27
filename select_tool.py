@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 PREVIEWS = DATA / "previews"
 CACHE_LIMIT = 5 * 1024 ** 3
-FFMPEG = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+PREVIEW_PROGRAM = None  # The app sets the path of its own program. The terminal script has none and uses ffmpeg.
 
 clips = {}  # clip id -> clip_info, filled when a timeline is loaded
 strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only
@@ -121,14 +121,38 @@ def unfinished_timelines(project):
 # --- Previews -------------------------------------------------------------
 
 
+# What the exit codes of the app's preview program mean. Every other code is "other".
+FAILURE_REASONS = {3: "access refused", 4: "raw extension off", 5: "raw player missing"}
+
+
+def preview_command(clip, target):
+    first, last = clip["source"]
+    frames = max(1, last - first)
+    if PREVIEW_PROGRAM:
+        return [str(PREVIEW_PROGRAM), clip["path"], str(first), str(frames), repr(clip["fps"]), str(target)]
+    # The M2 decodes HEVC in hardware but not the Panasonic 10-bit 4:2:2 H.264.
+    hardware = ["-hwaccel", "videotoolbox"] if clip["path"].lower().endswith(".mp4") else []
+    return (
+        [shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg", "-nostdin", "-y", "-v", "error"]
+        + hardware
+        + ["-ss", "%.4f" % (first / clip["fps"]), "-t", "%.4f" % (frames / clip["fps"])]
+        + ["-i", clip["path"], "-map", "0:v:0", "-map", "0:a:0?"]
+        + ["-vf", "scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p"]
+        + ["-c:v", "h264_videotoolbox", "-b:v", "3M", "-c:a", "aac", "-ac", "2"]
+        + ["-movflags", "+faststart", "-f", "mp4", str(target)]
+    )
+
+
 class Previews:
     """Encodes small H.264 files one at a time, in the order the page asks for."""
 
     def __init__(self):
         self.wanted = []
         self.running = None  # (clip id, process)
-        self.failed = {}
+        self.failed = {}  # clip id -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
+        self.deleting = False
         self.wake = threading.Condition()
+        self._remove_half_made()
         threading.Thread(target=self._work, daemon=True).start()
 
     @staticmethod
@@ -139,19 +163,18 @@ class Previews:
     def state(self, clip_id):
         clip = clips.get(clip_id)
         if not clip:
-            return {"state": "failed", "error": "This clip is no longer on the timeline."}
+            return {"state": "failed", "reason": "other", "error": "This clip is no longer on the timeline."}
         if self.path(clip).exists():
             return {"state": "ready"}
-        if clip_id in self.failed:
-            return {"state": "failed", "error": self.failed[clip_id]}
-        return {"state": "working"}
+        failure = self.failed.get(clip_id)
+        return {"state": "failed", **failure} if failure else {"state": "working"}
 
     def want(self, clip_ids):
         with self.wake:
             self.wanted = [c for c in clip_ids if c in clips]
             if self.running and self.running[0] not in self.wanted:
-                self.running[1].terminate()
-            self.wake.notify()
+                self.running[1].kill()
+            self.wake.notify_all()
 
     def stop(self):
         """Stop the running preview for good. The lock stays taken, so no other one can start."""
@@ -159,7 +182,26 @@ class Previews:
         if self.running:
             self.running[1].kill()
 
+    def delete_all(self):
+        """Delete every preview, also the one that is being made. The page asks again for the ones it needs."""
+        with self.wake:
+            self.deleting = True  # Nothing new starts while this waits for the running one to end.
+            try:
+                if self.running:
+                    self.running[1].kill()
+                self.wake.wait_for(lambda: not self.running)
+                self._remove_half_made()
+                for preview in PREVIEWS.glob("*.mp4"):
+                    preview.unlink(missing_ok=True)
+                self.wanted = []
+                self.failed = {}
+            finally:
+                self.deleting = False
+                self.wake.notify_all()
+
     def _next(self):
+        if self.deleting:
+            return None
         for clip_id in self.wanted:
             if clip_id not in self.failed and clip_id in clips and not self.path(clips[clip_id]).exists():
                 return clip_id
@@ -168,53 +210,56 @@ class Previews:
     def _work(self):
         while True:
             with self.wake:
-                while not self._next():
-                    self.wake.wait()
+                self.wake.wait_for(self._next)
                 clip_id = self._next()
                 clip = clips[clip_id]
+                if not clip["path"]:
+                    self.failed[clip_id] = {"reason": "other", "error": "This clip has no file of its own."}
+                    continue
                 if not os.path.isfile(clip["path"]):
-                    self.failed[clip_id] = "The original file is offline."
+                    self.failed[clip_id] = {"reason": "offline", "error": "The original file is offline."}
                     continue
                 target = self.path(clip)
                 temp = target.with_suffix(".part")
-                process = self._start(clip, temp)
+                try:
+                    PREVIEWS.mkdir(parents=True, exist_ok=True)  # Anyone may empty a folder of caches at any time.
+                    process = subprocess.Popen(preview_command(clip, temp), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                except OSError as error:
+                    self.failed[clip_id] = {"reason": "other", "error": str(error)}
+                    continue
                 self.running = (clip_id, process)
-            errors = process.communicate()[1].decode(errors="replace")
+            errors = process.communicate()[1].decode(errors="replace").strip()
             with self.wake:
                 self.running = None
                 if process.returncode == 0:
-                    temp.replace(target)
+                    try:
+                        temp.replace(target)
+                    except OSError as error:
+                        self.failed[clip_id] = {"reason": "other", "error": str(error)}
+                elif process.returncode > 0:  # Below zero, it was killed.
+                    reason = FAILURE_REASONS.get(process.returncode, "other") if PREVIEW_PROGRAM else "other"
+                    self.failed[clip_id] = {"reason": reason, "error": errors.splitlines()[-1] if errors else "The preview failed."}
+                with contextlib.suppress(OSError):
+                    self._remove_half_made()
                     self._trim_cache()
-                else:
-                    if temp.exists():
-                        temp.unlink()
-                    if process.returncode > 0 and clip_id in self.wanted:
-                        self.failed[clip_id] = errors.strip().splitlines()[-1] if errors.strip() else "ffmpeg failed."
+                self.wake.notify_all()
 
     @staticmethod
-    def _start(clip, temp):
-        first, last = clip["source"]
-        # The M2 decodes HEVC in hardware but not the Panasonic 10-bit 4:2:2 H.264.
-        hardware = ["-hwaccel", "videotoolbox"] if clip["path"].lower().endswith(".mp4") else []
-        command = (
-            [FFMPEG, "-nostdin", "-y", "-v", "error"]
-            + hardware
-            + ["-ss", "%.4f" % (first / clip["fps"]), "-t", "%.4f" % (max(1, last - first) / clip["fps"])]
-            + ["-i", clip["path"], "-map", "0:v:0", "-map", "0:a:0?"]
-            + ["-vf", "scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p"]
-            + ["-c:v", "h264_videotoolbox", "-b:v", "3M", "-c:a", "aac", "-ac", "2"]
-            + ["-movflags", "+faststart", "-f", "mp4", str(temp)]
-        )
-        return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    def _remove_half_made():
+        """Only one preview is made at a time, so none of these is in use. macOS leaves the .sb- files behind."""
+        for pattern in ("*.part", "*.sb-*"):
+            for leftover in PREVIEWS.glob(pattern):
+                leftover.unlink(missing_ok=True)
 
     @staticmethod
     def _trim_cache():
-        files = sorted(PREVIEWS.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True)
+        """Delete the oldest previews until the rest fits."""
+        files = sorted(((f.stat(), f) for f in PREVIEWS.glob("*.mp4")), key=lambda x: x[0].st_mtime, reverse=True)
         total = 0
-        for f in files:
-            total += f.stat().st_size
+        for stat, f in files:
+            total += stat.st_size
             if total > CACHE_LIMIT:
-                f.unlink()
+                f.unlink(missing_ok=True)
 
 
 # --- Requests from the page -----------------------------------------------
@@ -399,15 +444,25 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.headers.get("X-Select-Tool") != "1":
             return self.forbid()
-        action = {"/api/decision": decide, "/api/create": create, "/api/unfinished": answer_unfinished}.get(self.path)
+        action = {
+            "/api/decision": decide,
+            "/api/create": create,
+            "/api/unfinished": answer_unfinished,
+            "/api/previews/delete": self.delete_previews,
+        }.get(self.path)
         if not action:
             return self.reply({"error": "Not found"}, status=404)
         self.reply(action(json.loads(body)))
 
+    def delete_previews(self, body):
+        self.server.previews.delete_all()
+        return {}
+
     def send_video(self, path):
-        if not path.exists():
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
             return self.reply({"error": "Not ready"}, status=404)
-        data = path.read_bytes()
         match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
         if not match:
             return self.reply(data, "video/mp4", headers=[("Accept-Ranges", "bytes")])
@@ -422,9 +477,6 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(port, secret=None):
     """A server that is ready to serve. With a secret, it refuses every request that does not carry it."""
     PREVIEWS.mkdir(parents=True, exist_ok=True)
-    for leftover in PREVIEWS.glob("*.part"):
-        leftover.unlink()
-
     ThreadingHTTPServer.daemon_threads = True
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.allowed_hosts = {"127.0.0.1:%d" % server.server_port, "localhost:%d" % server.server_port}

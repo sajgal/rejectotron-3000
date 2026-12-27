@@ -29,6 +29,7 @@ import Security
             Bundle.main.resourceURL!.appending(path: "app").path,
             "--data", folders.decisions.path,
             "--previews", folders.previews.path,
+            "--preview-program", Bundle.main.bundleURL.appending(path: "Contents/Helpers/make-preview").path,
         ]
         process.environment = ProcessInfo.processInfo.environment.filter { $0.key != "RESOLVE_SCRIPT_LIB" }
         process.standardInput = input
