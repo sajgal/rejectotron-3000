@@ -113,7 +113,7 @@ import AppKit
     }
 
     private func findRunning() -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: Self.identifier).first { !$0.isTerminated }
+        NSWorkspace.shared.runningCopies(of: Self.identifier).first
     }
 
     /// The running copy first, then the one macOS knows.

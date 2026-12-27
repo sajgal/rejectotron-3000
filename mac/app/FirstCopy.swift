@@ -5,7 +5,7 @@ import AppKit
     /// The copy that started before this one, if there is one. Of two that start together, both choose the same.
     static func find() -> NSRunningApplication? {
         guard let identifier = Bundle.main.bundleIdentifier else { return nil }
-        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).filter { !$0.isTerminated }
+        let copies = NSWorkspace.shared.runningCopies(of: identifier)
         let first = copies.min { start($0) < start($1) }
         return first?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : first
     }
