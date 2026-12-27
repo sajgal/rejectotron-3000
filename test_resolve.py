@@ -348,6 +348,18 @@ def times_a_long_timeline(bench, count):
     expect("The original timeline", bench.snapshot(original), before)
 
 
+@check("Opens a film with another name and deletes only its entry in the project")
+def opens_a_film(bench):
+    path = bench.film_path.with_name("holiday.mov")
+    path.write_bytes(bench.film_path.read_bytes())
+    clips = ops.judged_items(bench.films_timeline([path]))
+    expect("Clips from the film", [ops.clip_info(bench.project.GetCurrentTimeline(), c)["source"] for c in clips], [[24, 96]])
+    expect("Things that the next run would refuse", foreign_items(bench.project), [])
+    bench.empty()
+    expect("The test project is empty", is_empty(bench.project), True)
+    expect("The film is still there", path.is_file(), True)
+
+
 # --- What the checks work with --------------------------------------------
 
 
@@ -399,9 +411,36 @@ class Bench:
         timelines = ops.all_timelines(self.project)
         if timelines and not pool.DeleteTimelines(timelines):
             raise Stop("Resolve could not delete the timelines in the test project.")
-        clips = pool.GetRootFolder().GetClipList()
-        if clips and not pool.DeleteClips(clips):
+        root = pool.GetRootFolder()
+        clips = root.GetClipList()
+        folders = [f for f in root.GetSubFolderList() if f.GetName().startswith(PREFIX)]
+        # Both calls take media out of the project only. The files stay.
+        if (clips and not pool.DeleteClips(clips)) or (folders and not pool.DeleteFolders(folders)):
             raise Stop("Resolve could not delete the test clips in the test project.")
+
+    def films_timeline(self, paths):
+        """A new open timeline with about 3 seconds from the middle of each film, and gaps between them.
+
+        The films keep their own names, so they go into a folder with the prefix. The next run then
+        takes them for its own and deletes them, also if this run is cut off during the import.
+        """
+        self.assert_open()
+        pool = self.project.GetMediaPool()
+        folder = pool.AddSubFolder(pool.GetRootFolder(), PREFIX + " films")
+        if not folder or not pool.SetCurrentFolder(folder) or pool.GetCurrentFolder().GetUniqueId() != folder.GetUniqueId():
+            raise Stop("Resolve could not make a folder for the films in the test project.")
+        places = []
+        for path in paths:
+            found = pool.ImportMedia([str(path)]) or []
+            if not found:
+                raise Stop("Resolve could not import %s." % path)
+            properties = found[0].GetClipProperty()
+            if not properties.get("Type", "").startswith("Video"):
+                raise Stop("Resolve finds no video in %s." % path)
+            frames, rate = int(properties["Frames"]), float(properties["FPS"])
+            length = min(frames, round(3 * rate))
+            places.append(dict(at=len(places) * 4 * FPS, start=(frames - length) // 2, frames=length, media=found[0]))
+        return self.timeline("films", places)
 
     def timeline(self, name, places):
         """A new open timeline from dicts with at, start and frames, and maybe track, kind and media.
@@ -699,6 +738,12 @@ class Previous:
             self.resolve.OpenPage(self.page)
 
 
+def foreign_items(project):
+    """Names of the things in the media pool that this script did not make."""
+    root = project.GetMediaPool().GetRootFolder()
+    return [i.GetName() for i in root.GetClipList() + root.GetSubFolderList() if not i.GetName().startswith(PREFIX)]
+
+
 def open_test_project(manager):
     current = manager.GetCurrentProject()
     if current.GetName() != TEST_PROJECT:
@@ -714,8 +759,7 @@ def open_test_project(manager):
     project = load(manager, TEST_PROJECT) if exists else manager.CreateProject(TEST_PROJECT)
     if not project:
         raise Stop("Resolve could not open the test project.")
-    root = project.GetMediaPool().GetRootFolder()
-    foreign = [i.GetName() for i in root.GetClipList() + root.GetSubFolderList() if not i.GetName().startswith(PREFIX)]
+    foreign = foreign_items(project)
     if foreign:
         raise Stop("The project '%s' holds things this script did not make: %s" % (TEST_PROJECT, ", ".join(foreign)))
     if not exists and not project.SetSettings({"timelineFrameRate": str(FPS)}):
@@ -784,18 +828,25 @@ def run_checks(bench, selected):
     return failed
 
 
-def hold(bench, clips=None):
-    """Leave timelines open to try the app by hand, until Control-C or kill. With clips, one timeline of that length."""
+def hold(bench, clips=None, films=None):
+    """Leave timelines open to try the app by hand, until Control-C or kill.
+
+    With clips, it is one timeline of that length. With films, it is one timeline with a part of each.
+    """
     # A process in the background of a shell ignores Control-C, so set both signals.
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, signal.default_int_handler)
     try:
         bench.empty()
-        bench.import_media()
-        if clips:
+        if films:
+            bench.films_timeline(films)
+            ready = "'%s films' is open, with a part of each film." % PREFIX
+        elif clips:
+            bench.import_media()
             bench.long_timeline(clips)
             ready = "'%s long' with %d clips is open." % (PREFIX, clips)
         else:
+            bench.import_media()
             bench.timeline("second", [dict(at=n * 24, start=n * 24, frames=24) for n in range(3)])
             ops.open_timeline(bench.project, bench.example())
             ready = "'%s example' is open and '%s second' is ready." % (PREFIX, PREFIX)
@@ -811,7 +862,14 @@ def main():
     parser.add_argument("--hold", action="store_true", help="only open timelines to try the app by hand, until Control-C")
     parser.add_argument("--only", metavar="TEXT", help="run only the checks with this text in their title")
     parser.add_argument("--clips", type=int, metavar="N", help="only time a clean timeline from N clips, or with --hold, open a timeline with N clips")
+    parser.add_argument("--film", action="append", type=Path, metavar="PATH", help="with --hold, open a timeline with about 3 seconds of this film instead. Repeat it for more films. They are only read")
     args = parser.parse_args()
+    if args.film and (args.clips or not args.hold):
+        parser.error("--film works only with --hold and without --clips")
+    films = list(dict.fromkeys(path.absolute() for path in args.film or []))
+    for path in films:
+        if not path.is_file():
+            sys.exit("There is no file at %s. Nothing was changed." % path)
     selected = [c for c in checks if not args.only or args.only.lower() in c[0].lower()]
     if args.clips:
         selected = [("Creates a clean timeline from %d clips" % args.clips, lambda b: times_a_long_timeline(b, args.clips))]
@@ -827,7 +885,7 @@ def main():
             bench = None
             try:
                 bench = Bench(resolve, manager, open_test_project(manager), Path(folder))
-                failed = hold(bench, args.clips) if args.hold else run_checks(bench, selected)
+                failed = hold(bench, args.clips, films) if args.hold else run_checks(bench, selected)
             finally:
                 # A second Control-C would leave the test project open.
                 signal.signal(signal.SIGINT, signal.SIG_IGN)

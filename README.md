@@ -108,6 +108,8 @@ It opens the test project with two timelines of generated clips, "Rejectotron ch
 
 `--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
 
+To try your own footage, add `--film PATH` to `--hold`, once for each film. It opens one timeline with about 3 seconds of each, "Rejectotron check films", and only reads the files.
+
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 
-An agent that uses computer-use needs full-screen control to open the timeline menu in the app.
+An agent that uses computer-use needs full-screen control to open the timeline menu in the app. To see the video, run `open` on the app right before each capture, because it is black behind other windows. Click the buttons by coordinate.

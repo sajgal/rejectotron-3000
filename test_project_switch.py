@@ -3,6 +3,8 @@
 
 Run: python3 test_project_switch.py
 """
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +12,7 @@ from unittest import mock
 
 import resolve_ops
 import test_resolve
-from test_resolve import TEST_PROJECT, Previous, Stop, clean_up, folder_path, open_test_project, reason_to_stay
+from test_resolve import PREFIX, TEST_PROJECT, Previous, Stop, clean_up, folder_path, open_test_project, reason_to_stay
 
 
 class Timeline:
@@ -218,6 +220,25 @@ class ReasonToStayTest(SwitchTest):
         self.assertEqual(manager.folder, ("Clients",))
 
 
+class FilmOptionTest(unittest.TestCase):
+    """Wrong options stop the script before it connects to Resolve."""
+
+    def run_script(self, *arguments):
+        errors = io.StringIO()
+        with mock.patch.object(test_resolve, "connect", side_effect=AssertionError("It connected")), \
+                mock.patch("sys.argv", ["test_resolve.py", *arguments]), contextlib.redirect_stderr(errors):
+            with self.assertRaises(SystemExit) as stop:
+                test_resolve.main()
+        return str(stop.exception.code) + errors.getvalue()
+
+    def test_a_film_that_does_not_exist_is_named(self):
+        self.assertIn("There is no file at /nowhere/film.mov", self.run_script("--hold", "--film", __file__, "--film", "/nowhere/film.mov"))
+
+    def test_a_film_needs_hold_and_no_clips(self):
+        self.assertIn("only with --hold", self.run_script("--film", __file__))
+        self.assertIn("only with --hold", self.run_script("--hold", "--clips", "5", "--film", __file__))
+
+
 class SwitchAndReturnTest(SwitchTest):
     def go(self, manager):
         """Remember the open project and open the test project, as the script does."""
@@ -240,6 +261,14 @@ class SwitchAndReturnTest(SwitchTest):
         manager = Manager(film, {(): [film, Project(TEST_PROJECT, clips=[Timeline("Holiday.mov")])]})
         with self.assertRaisesRegex(Stop, "Holiday.mov"):
             open_test_project(manager)
+
+    def test_a_test_project_that_an_earlier_run_left_is_opened(self):
+        # The films in the folder have their own names.
+        left = Project(TEST_PROJECT, timelines=["Cut"], clips=[Timeline(PREFIX + " film.mov")], bins=[Folder([Timeline("Holiday.mov")])])
+        left.root.folders[0].GetName = lambda: PREFIX + " films"
+        manager = Manager(Project("Film"), {(): [left]})
+        manager.saved[()].append(manager.project)
+        self.go(manager)
 
     def test_a_project_in_a_nested_folder_opens_again(self):
         # Another project at the top has the same name.
