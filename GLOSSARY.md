@@ -31,3 +31,7 @@ _Avoid_: Deleted, removed
 **Skipped**:
 A **Clip** without a **Decision**, whether it was passed over or not reached yet.
 _Avoid_: Maybe, pending
+
+**Unfinished timeline**:
+A **Clean timeline** whose creation stopped before it was complete. It may still hold **Rejected** clips.
+_Avoid_: Partial timeline, leftover, broken timeline
