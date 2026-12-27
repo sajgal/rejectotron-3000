@@ -1,6 +1,14 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "select-tool", "runtimeExecutable": "/usr/bin/python3", "runtimeArgs": ["select_tool.py", "--no-open", "--port", "8766"], "port": 8766 }
+    {
+      "name": "try-page",
+      "runtimeExecutable": "/bin/sh",
+      "runtimeArgs": [
+        "-c",
+        "mkdir -p build/try && cp select_tool.py resolve_ops.py index.html build/try/ && exec /usr/bin/python3 -B build/try/select_tool.py --no-open --port 8766"
+      ],
+      "port": 8766
+    }
   ]
 }
