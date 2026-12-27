@@ -3,7 +3,8 @@
 
 Run: python3 test_help.py
 
-It needs no Resolve and no internet. It opens no browser, so it does not check that GitHub accepts the form.
+It needs no Resolve and no internet. It checks the items of the Help menu and the addresses, but not that a click on an item
+opens its address. It opens no browser, so it does not check that GitHub accepts the form.
 """
 import hashlib
 import json
@@ -16,9 +17,9 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 FORMS = ROOT / ".github" / "ISSUE_TEMPLATE"
-WEBSITE = "https://sajgal.github.io/rejectotron-3000"  # From section 1 of the spec, issue 27.
+WEBSITE = "https://sajgal.github.io/rejectotron-3000"  # The address is from section 1 of the spec, issue 27.
 NEW_ISSUE = "https://github.com/sajgal/rejectotron-3000/issues/new"
-# From section 13 of the spec.
+# The words are from section 13 of the spec.
 NOTICE = ("Rejectotron 3000 works with DaVinci Resolve Studio. It is an independent app, not affiliated with or endorsed by "
           "Blackmagic Design. DaVinci Resolve is a trademark of Blackmagic Design.")
 
@@ -43,7 +44,7 @@ case "menu":
     print(help.title)
     for item in help.submenu!.items { print("\\(item.title)|\\(item.action!)") }
 case "website": print(HelpPages.website.absoluteString)
-case "form": print(HelpPages.problemForm(Versions(app: words[1], resolve: words[2], macOS: words[3], mac: words[4])).absoluteString)
+case "form": print(HelpPages.problemForm(Versions(app: words[1], resolve: words[2], macOS: words[3], macModel: words[4])).absoluteString)
 default: print(HelpPages.problemForm(.ofThisMac(resolve: words.count > 1 ? words[1] : nil)).absoluteString)
 }
 """
@@ -175,7 +176,7 @@ class PublicTextTest(unittest.TestCase):
     def test_the_licence_is_mit_and_names_matej_sajgal(self):
         text = (ROOT / "LICENSE").read_text()
         self.assertRegex(text, r"\AMIT License\n\nCopyright \(c\) 2026 Matej Sajgal\n\nPermission is hereby granted, free of charge,")
-        # From the template at https://api.github.com/licenses/mit.
+        # The checksum is of the template at https://api.github.com/licenses/mit.
         words = " ".join(text[text.index("Permission"):].split())
         self.assertEqual("fe2a9817987f862eaced948f0468c7f51d2fedfc48c5c505b246a49a3870e9a5", hashlib.sha256(words.encode()).hexdigest())
 

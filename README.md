@@ -2,7 +2,7 @@
 
 Go through the clips of a DaVinci Resolve timeline, answer yes or no to each, then create a new timeline without the rejected ones.
 
-It is a free Mac app, now in beta. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app or run it from the terminal without a build.
+It is a free Mac app, now in beta. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app, or use the terminal script, which needs no build.
 
 The app and the terminal script need DaVinci Resolve Studio 21.2.2 or later, with Preferences > System > General > "External scripting using" set to Local. The free version of Resolve does not work.
 
@@ -14,6 +14,8 @@ To report a problem, choose Help > Report a Problem in the app, or [use the form
 
 The app needs macOS 15 or later on a Mac with Apple silicon.
 
+To build it you need the Command Line Tools, a macOS with `diskutil image create from`, and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
+
 Get the code:
 
 ```bash
@@ -24,7 +26,7 @@ git clone https://github.com/sajgal/rejectotron-3000.git
 cd rejectotron-3000
 ```
 
-To build it you need the Command Line Tools, a macOS with `diskutil image create from`, and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
+Build the app:
 
 ```bash
 mac/build.sh
@@ -44,7 +46,7 @@ One copy of the app runs at a time. A second one brings the window of the first 
 
 The app makes its previews with a small Swift program, `mac/preview/main.swift`, and never uses ffmpeg. Blackmagic RAW clips play if Blackmagic RAW Player is installed and its three switches are on in System Settings > General > Login Items & Extensions. MXF clips do not play.
 
-Help > Report a Problem opens the form on GitHub in your browser. The app fills in its own version, the versions of Resolve and macOS, and the model and chip of your Mac. It adds nothing else. GitHub gets these four when the page opens, and your report becomes public when you send it. Help > Rejectotron 3000 Website opens the website.
+Help > Report a Problem opens the form on GitHub in your browser. The app fills in its own version, the versions of Resolve and macOS, and the model and chip of your Mac. If Resolve is not installed, its version is "not found". The app adds nothing else. GitHub gets these four when the page opens, and your report becomes public when you send it. Help > Rejectotron 3000 Website opens the website.
 
 ### New versions of Resolve
 
@@ -58,7 +60,7 @@ The app looks for a new version once a day. You can turn that off with "Check fo
 
 If a clean timeline is being created when you click "Install and Relaunch", the app finishes it first, says "Finishing your clean timeline", and then installs the update. If the creation fails, the app shows the error and stays open. The update then installs when you quit, and the app opens again. To install it sooner, choose "Check for Updates" again.
 
-The app installs only updates that are signed with one private key. Its public key is in `mac/update-public-key.txt`. A release build stops if that file has no key.
+The app installs only updates that are signed with one private key. Its public key belongs in `mac/update-public-key.txt`. A release build stops until that file has the key, which step 2 below writes there.
 
 **Make the key.** Do this once. If the private key is lost, nobody can get another update from inside the app. Everyone has to download the next version by hand.
 
@@ -236,7 +238,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_update.py` builds two test versions and lets Sparkle update the first one from an address on this Mac. It checks that the update installs with a valid signature, and that three updates with a wrong signature are refused. You see no window. It does not start the app and does not need Resolve.
 
-`python3 test_help.py` checks the addresses that the Help menu opens and the four versions in them. It also checks that the form in `.github/ISSUE_TEMPLATE/` has a field for each version, `LICENSE`, and the beginning of this file. It opens no browser and does not need Resolve. GitHub reads the form only from `main`, so look at it there after a change.
+`python3 test_help.py` checks that the Help menu has its two items, and it checks their addresses with the four versions. It does not click the items. It also checks `LICENSE` and the beginning of this file, and that the form in `.github/ISSUE_TEMPLATE/` has a field for each version. It opens no browser and does not need Resolve. GitHub reads the form only from `main`, so look at it there after a change.
 
 `python3 test_website.py` checks that the website loads nothing from another address, that its files exist, and that the download button has the version from `mac/Info.plist`. It also checks that the workflow starts only by hand and publishes only `website/`. It does not need Resolve or internet.
 
@@ -312,7 +314,7 @@ A test build can show the screens for a missing or old Resolve without a change 
 open --env FAKE_RESOLVE=/tmp/fake-resolve "build/test/Rejectotron 3000.app"
 ```
 
-A test build writes a log to standard error: each new state of Resolve, each event from the page, each start and stop of Python with its process ID, and each step of quitting, with the time. It has IDs, and no clip, project or file names. The public app writes nothing. To write the log to a file:
+A test build writes a log to standard error: each new state of Resolve, each event from the page, each start and stop of Python with its process ID, each step of quitting, and each address that the Help menu opens, with the time. It has IDs and versions, and no clip, project or file names. The public app writes nothing. To write the log to a file:
 
 ```bash
 open --stderr /tmp/rejectotron.log "build/test/Rejectotron 3000.app"

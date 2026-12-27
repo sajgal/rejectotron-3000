@@ -15,7 +15,7 @@ Read `docs/agents/resolve-scripting.md` before you call a Resolve function that 
 - `test_project_switch.py` covers when `test_resolve.py` may switch projects and how it finds the way back. It needs no Resolve.
 - `test_build.py` covers `build.sh`: the disk image, the app in it and the signed `appcast.xml`. It needs no Resolve.
 - `test_update.py` covers an update through Sparkle from an address on this Mac, and updates with a wrong signature. It needs no Resolve.
-- `test_help.py` covers the Help menu, the form in `.github/ISSUE_TEMPLATE/`, `LICENSE` and the beginning of the README. It needs no Resolve.
+- `test_help.py` covers the items and addresses of the Help menu, the form in `.github/ISSUE_TEMPLATE/`, `LICENSE` and the beginning of the README. It needs no Resolve.
 - `test_website.py` covers `website/` and the workflow that publishes it. It needs no Resolve.
 - `test_resolve.py` covers everything that talks to Resolve. It switches projects, so ask Matej whether Resolve is free before you run it.
 - `test_all.py` runs all of these except `test_resolve.py`, in parts at the same time. Use it for a full run.

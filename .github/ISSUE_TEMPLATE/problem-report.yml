@@ -13,7 +13,7 @@ body:
     id: app-version
     attributes:
       label: Rejectotron 3000 version
-      description: Rejectotron 3000 > About Rejectotron 3000 shows it.
+      description: Rejectotron 3000 > About Rejectotron 3000 shows it. If you run Rejectotron 3000 from the terminal, write "terminal script".
       placeholder: "0.9"
     validations:
       required: true
