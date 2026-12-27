@@ -8,6 +8,7 @@ Add a check by writing a function with @check. It gets a Bench and fails by rais
 import argparse
 import ast
 import re
+import signal
 import struct
 import sys
 import tempfile
@@ -50,6 +51,7 @@ def expect(what, actual, expected):
 
 @check("Every Resolve function in the code is on the list of required functions")
 def list_is_complete(bench):
+    """This compares names only. It cannot see that a listed name is also needed on another kind of object."""
     used = set()
     for module in (ops, select_tool):
         tree = ast.parse(Path(module.__file__).read_text())
@@ -65,20 +67,11 @@ def list_is_complete(bench):
 
 @check("Resolve has every required function")
 def functions_exist(bench):
-    timeline = bench.example()
-    item = ops.judged_items(timeline)[0]
-    things = {
-        "Resolve": bench.resolve,
-        "ProjectManager": bench.manager,
-        "Project": bench.project,
-        "MediaPool": bench.project.GetMediaPool(),
-        "Timeline": timeline,
-        "TimelineItem": item,
-        "MediaPoolItem": item.GetMediaPoolItem(),
-        "Graph": item.GetNodeGraph(),
-    }
-    expect("Kinds of objects", sorted(things), sorted(ops.REQUIRED_FUNCTIONS))
-    expect("Missing functions", {k: m for k, m in ((k, ops.missing_functions(k, t)) for k, t in things.items()) if m}, {})
+    # The bench has already checked the other kinds, because it uses them to prepare each check.
+    item = ops.judged_items(bench.example())[0]
+    bench.require("MediaPoolItem", item.GetMediaPoolItem())
+    bench.require("Graph", item.GetNodeGraph())
+    expect("Kinds of objects that were checked", sorted(bench.checked), sorted(ops.REQUIRED_FUNCTIONS))
 
 
 @check("Reads the clips of a timeline")
@@ -112,9 +105,8 @@ def renders_still_frames(bench):
 
 @check("Finds and makes version names")
 def version_names(bench):
-    pool = bench.project.GetMediaPool()
     base = PREFIX + " Cut"
-    made = {name: pool.CreateEmptyTimeline(name) for name in (base, base + " v2", base + " v10", base + "ting v30")}
+    made = {t.GetName(): t for t in (bench.timeline(n, []) for n in ("Cut", "Cut v2", "Cut v10", "Cutting v30"))}
     expect("Next name", ops.next_version_name(bench.project, base), base + " v11")
     expect("Next name from a version", ops.next_version_name(bench.project, base + " v2"), base + " v11")
     for name in (base, base + " v2"):
@@ -126,7 +118,7 @@ def version_names(bench):
 @check("Creates a clean timeline and leaves the original as it was")
 def creates_clean_timeline(bench):
     original = bench.example()
-    before = bench.picture_of(original)
+    before = bench.snapshot(original)
     clips = select_tool.session(original.GetUniqueId())["clips"]
     #         yes, no, skipped, no, yes, skipped, no
     answers = ["yes", "no", None, "no", "yes", None, "no"]
@@ -154,7 +146,7 @@ def creates_clean_timeline(bench):
     kept = ops.judged_items(clean)
     expect("Linked audio of each clip", [len(ops.linked_audio(i)) for i in kept], [1, 1, 1, 0])
     expect("Clip color of the skipped clip", kept[1].GetClipColor(), "Orange")
-    expect("Speed of the last yes clip", kept[2].GetSpeed()["Percentage"], 200)
+    expect("Speed of the second selected clip", kept[2].GetSpeed()["Percentage"], 200)
     expect("Timeline markers", clean.GetMarkers(), {})
 
     page = select_tool.session(result["timeline"])
@@ -162,21 +154,21 @@ def creates_clean_timeline(bench):
     expect("Decisions that carry over", page["decisions"], {ids[0]: "yes", ids[2]: "yes"})
     newer = select_tool.session(original.GetUniqueId())["newer"]
     expect("Newer version of the original", newer and newer["id"], result["timeline"])
-    expect("The original timeline", bench.picture_of(original), before)
+    expect("The original timeline", bench.snapshot(original), before)
 
 
 def times_a_long_timeline(bench, count):
-    """Not a normal check, because it is slow. Runs with --clips."""
+    """This is not a normal check, because it is slow. The option --clips runs it."""
     original = bench.timeline("long", [dict(at=n * 24, start=n % 90, frames=24) for n in range(count)])
     rejected = {i.GetUniqueId() for i in ops.judged_items(original)[::3]}
-    before = bench.picture_of(original)
+    before = bench.snapshot(original)
     started = time.monotonic()
     clean, kept = ops.create_clean_timeline(bench.project, original, rejected)
     took = time.monotonic() - started
     bench.say("Creating the clean timeline took %.1f seconds: %d clips, %d rejected." % (took, count, len(rejected)))
     expect("Clips on the clean timeline", len(ops.judged_items(clean)), count - len(rejected))
     expect("Gaps on the clean timeline", ops.find_gaps(clean), [])
-    expect("The original timeline", bench.picture_of(original), before)
+    expect("The original timeline", bench.snapshot(original), before)
 
 
 # --- What the checks work with --------------------------------------------
@@ -194,10 +186,16 @@ class Bench:
         write_film(self.film_path)
         write_music(self.music_path)
         self.film = self.music = None
+        self.checked = set()
 
     @staticmethod
     def say(text):
         print("      " + text, flush=True)
+
+    def require(self, kind, thing):
+        """Fail with the names of the functions that this object does not have."""
+        expect("Functions that Resolve does not have on %s" % kind, ops.missing_functions(kind, thing), [])
+        self.checked.add(kind)
 
     def assert_open(self):
         """Another project may have been opened by hand while the script runs."""
@@ -216,7 +214,11 @@ class Bench:
     def empty(self):
         """Delete everything the script made in the test project."""
         self.assert_open()
+        self.require("Resolve", self.resolve)
+        self.require("ProjectManager", self.manager)
+        self.require("Project", self.project)
         pool = self.project.GetMediaPool()
+        self.require("MediaPool", pool)
         timelines = ops.all_timelines(self.project)
         if timelines and not pool.DeleteTimelines(timelines):
             raise Stop("Resolve could not delete the timelines in the test project.")
@@ -229,7 +231,11 @@ class Bench:
 
         Kind 1 is only the picture and kind 2 is only the sound.
         """
+        self.assert_open()
         timeline = self.project.GetMediaPool().CreateEmptyTimeline("%s %s" % (PREFIX, name))
+        if not timeline:
+            raise Stop("Resolve could not create a test timeline.")
+        self.require("Timeline", timeline)
         ops.open_timeline(self.project, timeline)
         for kind in ("video", "audio"):
             while timeline.GetTrackCount(kind) < 2:
@@ -246,8 +252,11 @@ class Bench:
             if "kind" in place:
                 row["mediaType"] = place["kind"]
             rows.append(row)
-        if len(self.project.GetMediaPool().AppendToTimeline(rows) or []) < len(rows):
-            raise Stop("Resolve could not build the test timeline.")
+        if rows:
+            added = self.project.GetMediaPool().AppendToTimeline(rows) or []
+            if len(added) < len(rows):
+                raise Stop("Resolve could not build the test timeline.")
+            self.require("TimelineItem", added[0])
         return timeline
 
     def example(self):
@@ -283,7 +292,7 @@ class Bench:
             raise Stop("Resolve could not prepare the test timeline: %r" % done)
         return timeline
 
-    def picture_of(self, timeline):
+    def snapshot(self, timeline):
         """Everything that must stay the same on the original timeline."""
         ops.open_timeline(self.project, timeline)
         return {
@@ -314,9 +323,9 @@ def write_music(path):
         out.writeframes(b"\x00\x04\x00\x04" * 48000 * 15)
 
 
-def write_film(path, width=320, height=180, frames=120):
+def write_film(path):
     """A QuickTime film, uncompressed 4:2:2 with 16-bit mono sound, that gets brighter with every frame."""
-    rate = 48000
+    width, height, frames, rate = 320, 180, 120, 48000
     video = b"".join(bytes((128, 20 + n, 128, 20 + n)) * (width * height // 2) for n in range(frames))
     audio = b"\x00\x04" * (rate // FPS * frames)
 
@@ -389,7 +398,7 @@ def live_save_is_on():
     """With Live Save, Resolve writes every change at once, so an open project has nothing unsaved.
 
     Without it, LoadProject writes the unsaved changes of the open project to disk without asking.
-    Resolve updates this file as soon as the preferences are saved. Seen in 21.2.2.
+    Resolve updates this file as soon as the preferences are saved. Both were seen in version 21.2.2.
     """
     try:
         return "<IsProjectLiveSaveEnabled>true</IsProjectLiveSaveEnabled>" in PREFERENCES.read_text()
@@ -408,8 +417,10 @@ def reason_to_stay(manager, project):
         return "It is rendering."
     saved = manager.GetProjectAttributesInCurrentFolder().get(project.GetName())
     if not saved:
-        # Resolve drops a project that was never saved. That loses nothing if it is empty.
-        return None if is_empty(project) else "It was never saved, or it is in another folder of the Project Manager."
+        # Resolve does not keep an empty project that was never saved, and nothing is lost with it.
+        if is_empty(project) and not is_in_any_folder(manager, project.GetName()):
+            return None
+        return "It was never saved, or it is in another folder of the Project Manager."
     if saved.get("liveCollaborationMode") != "single_user":
         return "Other people can work in it."
     if not live_save_is_on():
@@ -445,7 +456,21 @@ def open_folder(manager, names):
             raise Stop("Resolve could not open the folder '%s' in the Project Manager." % name)
 
 
-class Place:
+def is_in_any_folder(manager, name):
+    """Whether a saved project has this name. The same folder is open afterwards."""
+    before = folder_path(manager)
+    paths = [[]]
+    found = False
+    while paths and not found:
+        path = paths.pop()
+        open_folder(manager, path)
+        found = name in manager.GetProjectListInCurrentFolder()
+        paths += [path + [folder] for folder in manager.GetFolderListInCurrentFolder()]
+    open_folder(manager, before)
+    return found
+
+
+class Previous:
     """The project, its folder, the timeline and the page that were open before."""
 
     def __init__(self, resolve, manager, project):
@@ -459,6 +484,9 @@ class Place:
 
     def go_back(self):
         current = self.manager.GetCurrentProject()
+        if current and current.GetUniqueId() != self.id and current.GetName() != TEST_PROJECT:
+            # Opened by hand during the run. Switching away could write its unsaved changes to disk.
+            raise Stop("The project '%s' was opened meanwhile, so it stays open." % current.GetName())
         if not current or current.GetUniqueId() != self.id:
             # LoadProject looks only in the open folder, and the open folder can change while the checks run.
             open_folder(self.manager, self.folder)
@@ -467,7 +495,8 @@ class Place:
                 project = self.manager.CreateProject(self.name)
             elif not project or project.GetUniqueId() != self.id:
                 raise Stop("Could not open your project '%s' again. Open it in Resolve yourself." % self.name)
-            if self.timeline and project.GetCurrentTimeline().GetUniqueId() != self.timeline:
+            timeline = project.GetCurrentTimeline()
+            if self.timeline and (not timeline or timeline.GetUniqueId() != self.timeline):
                 ops.open_timeline(project, ops.get_timeline(project, self.timeline))
         if self.page and self.resolve.GetCurrentPage() != self.page:
             self.resolve.OpenPage(self.page)
@@ -500,9 +529,9 @@ def open_test_project(manager):
 def run_checks(bench, selected):
     failed = 0
     for title, function in selected:
-        bench.empty()
-        bench.import_media()
         try:
+            bench.empty()
+            bench.import_media()
             function(bench)
         except Stop:
             raise
@@ -535,7 +564,7 @@ def main():
         resolve = dvr.scriptapp("Resolve")
         manager = resolve.GetProjectManager()
         print("DaVinci Resolve %s" % resolve.GetVersionString())
-        before = Place(resolve, manager, manager.GetCurrentProject())
+        before = Previous(resolve, manager, manager.GetCurrentProject())
         with tempfile.TemporaryDirectory() as folder:
             select_tool.DATA = Path(folder)  # decisions of the test timelines do not belong in data/
             try:
@@ -543,10 +572,11 @@ def main():
                 try:
                     failed = run_checks(bench, selected)
                 finally:
+                    signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second Control-C would leave the test project open
                     bench.empty()
             finally:
                 before.go_back()
-    except (Stop, ops.ResolveError) as error:
+    except (Stop, AssertionError, ops.ResolveError) as error:
         sys.exit("STOPPED  %s" % error)
     print("%d of %d checks passed." % (len(selected) - failed, len(selected)))
     sys.exit(1 if failed else 0)

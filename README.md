@@ -56,6 +56,14 @@ python3 test_resolve.py
 
 It makes its own project, "Rejectotron 3000 test", with generated clips. It tries the code there, creates a clean timeline, prints how long that took, and exits with an error if a check fails. Afterwards your project and timeline are open again. Do not use Resolve while it runs.
 
-It stops without changing anything if it cannot switch projects safely: when a render is running, when Live Save is off, when other people can work in the open project, or when the open project was never saved and is not empty. An open project that is empty and was never saved is replaced by a new empty one, because Resolve does not keep it.
+It switches projects only when that is safe. It stops without changing anything if:
+
+- a render is running
+- Live Save is off
+- other people can work in the open project
+- the open project has content but was never saved
+- the open project is in a folder that the Project Manager does not show
+
+If the open project is empty and was never saved, Resolve does not keep it. The script then opens a new empty one with the same name.
 
 `--only TEXT` runs the checks with that text in their title. `--clips 500` only measures a clean timeline from 500 clips.
