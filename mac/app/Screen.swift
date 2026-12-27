@@ -20,6 +20,8 @@ import Foundation
     var onAsk: (() -> Void)?
 
     private var lastCase: ResolveCase?
+    /// Whether Resolve runs with a version that Python can be started for.
+    private var isResolveUsable = false
 
     init() {
         page.onCreation = { [weak self] in self?.creationChanged(to: $0) }
@@ -40,7 +42,9 @@ import Foundation
 
     /// Asks Python about Resolve, and starts it first if it does not run. Nil if there is no answer yet.
     func ask(_ resolve: ResolveCopy, _ files: () throws -> PythonFiles) async -> ResolveAnswer? {
-        python.start(resolveVersion: resolve.version, files)
+        isResolveUsable = true
+        python.start(resolve, files)
+        update()
         guard let answer = await python.askAboutResolve(timelines: page.timelines, process: resolve.process), !page.isOutdated(answer) else { return nil }
         return answer
     }
@@ -48,6 +52,10 @@ import Foundation
     func show(_ found: ResolveCase) {
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
+        switch found {
+        case .notInstalled, .tooOld, .closed: isResolveUsable = false
+        default: isResolveUsable = true
+        }
         page.show(found)
         update()
     }
@@ -82,7 +90,10 @@ import Foundation
     /// The message after Python stopped too often. If it was never ready with a version that nobody has tested, that is the reason.
     private var givenUp: Message? {
         guard python.hasGivenUp else { return nil }
-        if let version = python.resolveVersion, !python.wasReady, ResolveCheck.isUntested(version) { return .incompatible(version: version) }
+        if let version = python.resolve?.version, !python.wasReady, ResolveCheck.isUntested(version) {
+            // It has no "Try Again", so it must not cover what the user has to do before Python can start.
+            return isResolveUsable ? .incompatible(version: version) : nil
+        }
         return .stoppedWorking
     }
 

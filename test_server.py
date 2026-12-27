@@ -366,6 +366,10 @@ class ServerTest(unittest.TestCase):
             code.write(CLIPS_IN_RESOLVE)
         self.write_at_once("clips.json", clips)
 
+    def lack(self, *names):
+        """Resolve does not have these functions. RESOLVE_OBJECT describes the file."""
+        (self.folder / "missing").write_text("\n".join(names))
+
     def wait_until(self, happened, message):
         deadline = time.monotonic() + 10
         while not happened():
@@ -583,10 +587,6 @@ class ResolveStateTest(ServerTest):
             self.set_resolve(resolve)
             self.assertEqual(self.state(), answer, resolve)
 
-    def lack(self, *names):
-        """Resolve does not have these functions."""
-        (self.folder / "missing").write_text("\n".join(names))
-
     def test_missing_function_is_told_from_a_resolve_that_cannot_be_reached(self):
         self.set_resolve("no project")
         for name, before, after in (
@@ -726,10 +726,6 @@ class TimelineEditTest(ServerTest):
             self.assertIn("list_id", answer)
         self.open_projects("project-3")
         self.assertEqual(self.check(), {"state": "ready", "project": "project-3"})
-
-    def lack(self, *names):
-        """Resolve does not have these functions."""
-        (self.folder / "missing").write_text("\n".join(names))
 
     def test_functions_of_timelines_and_clips_are_checked_once_there_is_a_clip(self):
         for name in ("Timeline.MoveItems", "Timeline.GetTrackCount", "TimelineItem.GetType", "TimelineItem.GetMediaPoolItem", "TimelineItem.GetCDL",

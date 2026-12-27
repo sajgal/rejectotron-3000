@@ -10,6 +10,7 @@ page shows. The files that STAND_IN describes change the stand-in for Resolve. A
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -91,6 +92,7 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   python JSON        the app starts Python itself from now on. The list has the program, the code, both data folders and the
 #                      preview program
 #   resolve VERSION    this version of Resolve runs from now on
+#   process ID         Resolve runs from now on with this process ID
 #   check              what the app does every 2 seconds. The answer is the title of the message in place of the page, or null
 #   running            the process ID of Python and the secrets in the cookies of the page, or null if Python is not ready
 #   try again          the user clicks "Try Again"
@@ -129,13 +131,14 @@ var opened: [String] = []
 page.onOpen = { opened.append($0.absoluteString) }
 
 var files: PythonFiles?
-var version = "22"
+var process: pid_t = 1
+var version = "100" // Nobody has tested it yet.
 var later: TimeInterval = 0
 screen.python.now = { later }
 
 @MainActor func use(_ found: ResolveAnswer) {
-    let process = ResolveProcess(id: 1, age: 100)
-    if let next = check.next(version: version, process: process, answer: found, now: ProcessInfo.processInfo.systemUptime) { screen.show(next) }
+    let running = ResolveProcess(id: process, age: 100)
+    if let next = check.next(version: version, process: running, answer: found, now: ProcessInfo.processInfo.systemUptime) { screen.show(next) }
     if let timeline = found.timeline, let listId = found.listId { page.compare(timeline: timeline, listId: listId) }
 }
 
@@ -191,9 +194,10 @@ func answer(_ value: Any) {
             files = PythonFiles(python: paths[0], code: paths[1], decisions: paths[2], previews: paths[3], previewProgram: paths[4])
             page.pythonStopped() // The one that the test started.
             answer(true)
+        case "process": process = pid_t(part[1])!; answer(true)
         case "resolve": version = part[1]; answer(true)
         case "check":
-            if let found = await screen.ask(ResolveCopy(process: 1, version: version), { files! }) { use(found) }
+            if let found = await screen.ask(ResolveCopy(process: process, version: version), { files! }) { use(found) }
             answer(screen.message?.title ?? NSNull())
         case "running":
             let cookies = await page.web.configuration.websiteDataStore.httpCookieStore.allCookies()
@@ -543,6 +547,11 @@ class PageTest(test_server.ServerTest):
 
     INCOMPATIBLE = "Rejectotron 3000 does not work with Resolve %s yet"
 
+    @staticmethod
+    def newest_tested():
+        """It changes after each test of a new Resolve, so it is read from the app."""
+        return re.search(r'newestTestedVersion = "([\d.]+)"', (ROOT / "mac/app/ResolveCheck.swift").read_text()).group(1)
+
     def test_message_appears_after_three_restarts_until_the_user_tries_again(self):
         """The version is one that nobody has tested, but Python was ready with it."""
         self.show_clip_by_app("one", 2)
@@ -575,7 +584,7 @@ class PageTest(test_server.ServerTest):
     def test_start_that_fails_counts_as_a_stop(self):
         starts = self.folder / "starts"
         self.write_program(self.folder / "ends", '#!/bin/bash\necho start >> "%s"' % starts)
-        self.tell("resolve 21.2.2")  # The newest version that was tested.
+        self.tell("resolve " + self.newest_tested())
         for name, count in (("ends", 4), ("missing", None)):
             with self.subTest(name):
                 self.tell_python(self.folder / name)
@@ -588,7 +597,8 @@ class PageTest(test_server.ServerTest):
     def test_python_that_never_starts_with_an_untested_version_has_the_screen_for_that_until_another_version_comes(self):
         self.write_program(self.folder / "ends", "#!/bin/bash")
         self.tell_python(self.folder / "ends")
-        for version, title in (("21.2.10", self.INCOMPATIBLE % "21.2.10"), ("21.3", self.INCOMPATIBLE % "21.3"), ("21.2.2", self.STOPPED)):
+        tested = self.newest_tested()
+        for version, title in ((tested + "0", self.INCOMPATIBLE % (tested + "0")), ("100.1", self.INCOMPATIBLE % "100.1"), (tested, self.STOPPED)):
             with self.subTest(version):
                 self.tell("resolve " + version)
                 self.app_check()
@@ -597,7 +607,22 @@ class PageTest(test_server.ServerTest):
                 self.assertEqual((self.tell("title"), self.tell("text")), (title, "Your decisions are saved."))
         self.tell_python(sys.executable)
         self.assertEqual(self.app_check(), self.STOPPED)
-        self.tell("resolve 21.4")
+        self.tell("resolve 101")
+        self.wait_for_python()
+        self.app_check()
+        self.wait_for_clip("a")
+
+    def test_screen_after_failed_starts_makes_room_for_closed_and_the_next_start_of_resolve_tries_again(self):
+        self.write_program(self.folder / "ends", "#!/bin/bash")
+        self.tell_python(self.folder / "ends")
+        shown = self.INCOMPATIBLE % "100"
+        self.wait_until(lambda: self.app_check() == shown, "The app does not give up")
+        self.tell("closed")
+        self.assertEqual(self.tell("title"), "DaVinci Resolve is closed")
+        self.assertEqual(self.app_check(), shown)  # The same copy of Resolve still runs.
+        self.tell("closed")
+        self.tell_python(sys.executable)
+        self.tell("process 2")
         self.wait_for_python()
         self.app_check()
         self.wait_for_clip("a")
@@ -631,7 +656,7 @@ class PageTest(test_server.ServerTest):
         lacking = 'answer {"state": "function missing"}'
         self.assertIsNone(self.tell(lacking))
         time.sleep(1.1)
-        self.assertEqual(self.tell(lacking), self.INCOMPATIBLE % "22")
+        self.assertEqual(self.tell(lacking), self.INCOMPATIBLE % "100")
         self.assertEqual(self.tell("text"), "Your decisions are saved.")
         self.assertIsNone(self.look()["clip"])
         self.tell("show one")
@@ -643,7 +668,7 @@ class PageTest(test_server.ServerTest):
         self.wait_until(self.dialog, "There is no error")
         self.tell(lacking)
         time.sleep(1.1)
-        self.assertEqual(self.tell(lacking), self.INCOMPATIBLE % "22")
+        self.assertEqual(self.tell(lacking), self.INCOMPATIBLE % "100")
         self.assertEqual(self.tell("text"), self.NOT_CREATED + "Your decisions are saved.")
 
     def test_clip_whose_decision_was_not_saved_comes_back_without_it(self):

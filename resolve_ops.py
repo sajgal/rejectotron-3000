@@ -109,7 +109,11 @@ def is_from_stopped_resolve(error):
 
 def missing_functions(kind, thing):
     """Names from REQUIRED_FUNCTIONS that this object does not have. hasattr says True for any name, so ask dir()."""
-    return sorted(set(REQUIRED_FUNCTIONS[kind]) - set(dir(thing)))
+    return not_listed(kind, dir(thing))
+
+
+def not_listed(kind, names):
+    return sorted(set(REQUIRED_FUNCTIONS[kind]).difference(names))
 
 
 class FunctionCheck:
@@ -123,8 +127,8 @@ class FunctionCheck:
         self.process = None
         self.complete = set()  # The kinds that have every function.
 
-    def start(self, process):
-        """Call this first, with anything that differs for another running copy of Resolve."""
+    def use(self, process):
+        """Call this before the others, with the ID of the running Resolve. For another one, everything is looked at again."""
         if process != self.process:
             self.process, self.complete = process, set()
 
@@ -135,13 +139,16 @@ class FunctionCheck:
         names = dir(thing)
         if not any(name[0].isupper() for name in names):
             return  # Not an object of a Resolve that answers, such as None. It says nothing about the version.
-        missing = sorted(set(REQUIRED_FUNCTIONS[kind]).difference(names))
+        missing = not_listed(kind, names)
         if missing:
             raise FunctionMissing(kind, missing)
         self.complete.add(kind)
 
     def require_on_timeline(self, timeline):
-        """The same for the timeline and its first clip. Without a clip, the kinds that need one wait for a later call."""
+        """The same for the timeline and the first clip on its first video track that has media.
+
+        Without such a clip, the kinds that need one wait for a later call.
+        """
         if len(self.complete) == len(REQUIRED_FUNCTIONS):
             return
         self.require("Timeline", timeline)

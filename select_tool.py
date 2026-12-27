@@ -380,7 +380,7 @@ def resolve_state(timelines, process=None):
     "Process" is the ID of the running Resolve. For each one, this checks once that it has every function that the code uses.
     """
     with ops.LOCK:
-        ops.function_check.start(process)
+        ops.function_check.use(process)
         state = ops.connection_state()
     timeline_id = timelines.get(state.get("project"))
     if not timeline_id:

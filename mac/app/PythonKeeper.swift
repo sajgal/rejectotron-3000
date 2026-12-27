@@ -17,17 +17,20 @@ import Foundation
     private(set) var server: PythonServer?
     /// Python stopped too often, so it starts again only after tryAgain().
     private(set) var hasGivenUp = false
-    /// The version of Resolve whose Python was started last. Nil until the first start.
-    private(set) var resolveVersion: String?
+    /// The copy of Resolve whose Python was started last. Nil until the first start.
+    private(set) var resolve: ResolveCopy?
     /// Whether Python was ready at least once with this version of Resolve.
     private(set) var wasReady = false
     private var hasStopped = false
     private var restarts: [TimeInterval] = []
 
-    /// Starts Python if it does not run, or if it is the one of another version of Resolve.
-    func start(resolveVersion version: String, _ files: () throws -> PythonFiles) {
-        if let resolveVersion, resolveVersion != version { leaveOldVersion() }
-        resolveVersion = version
+    /// Starts Python if it does not run, or if it is the one of another version of Resolve. After it has given up on a Python
+    /// that was never ready, a restart of the same version is a reason to try again too.
+    func start(_ resolve: ResolveCopy, _ files: () throws -> PythonFiles) {
+        if let old = self.resolve, old.version != resolve.version || (hasGivenUp && !wasReady && old.process != resolve.process) {
+            startOver()
+        }
+        self.resolve = resolve
         guard server == nil, !hasGivenUp else { return }
         if hasStopped { restarts.append(now()) }
         let server = PythonServer()
@@ -53,9 +56,7 @@ import Foundation
 
     /// After a click on "Try Again".
     func tryAgain() {
-        hasGivenUp = false
-        hasStopped = false
-        restarts = []
+        forgetStops()
     }
 
     /// Nil if Python does not run, gave no answer or has stopped since.
@@ -65,13 +66,19 @@ import Foundation
         return asked === server ? answer : nil
     }
 
-    private func leaveOldVersion() {
-        testLog("python: Resolve has another version")
+    private func startOver() {
+        testLog("python: starts over, because Resolve was started again or has another version")
         server?.stop()
         server = nil
         wasReady = false
-        tryAgain()
+        forgetStops()
         onStop?()
+    }
+
+    private func forgetStops() {
+        hasGivenUp = false
+        hasStopped = false
+        restarts = []
     }
 
     private func stopped() {

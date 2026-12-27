@@ -28,9 +28,9 @@ The app makes its previews with a small Swift program, `mac/preview/main.swift`,
 
 ### New versions of Resolve
 
-The app works with every version of Resolve from 21.2.2 on, and shows no notice for one that nobody has tested. Once for each start of Resolve, it checks that Resolve has every function that the code uses. It checks the functions of timelines and clips once a timeline with a clip is open. If one is missing, the window says "Rejectotron 3000 does not work with Resolve 21.3 yet", with the version on your Mac and the button "Check for Updates". Your decisions stay saved.
+The app accepts every version of Resolve from 21.2.2 on, and shows no notice for one that nobody has tested. Once for each start of Resolve, it checks that Resolve has every function that the code uses. It checks the functions of timelines and clips once a timeline with a clip is open. If one is missing, the window says "Rejectotron 3000 does not work with Resolve 21.3 yet", with the version on your Mac and the button "Check for Updates". Your decisions stay saved.
 
-The same message appears if the app's Python process never starts and Resolve is newer than the newest version that was tested. With a tested version, the message with "Try Again" appears. When Resolve comes back with another version, the app starts Python again and repeats the check.
+The same message appears if the app's Python process never starts and Resolve is newer than the newest version that was tested. With a tested version, the message with "Try Again" appears. When Resolve comes back with another version, the app starts Python again and repeats the check. If Python never started, it also tries again when the same version of Resolve was opened again.
 
 ### Updates
 
