@@ -601,6 +601,17 @@ class PageTest(test_server.ServerTest):
         self.return_to_clip("c")
         self.assertIsNone(self.dialog())
 
+    def test_message_about_a_cut_creation_waits_for_another_message(self):
+        self.show_clip_by_app("one", 1)
+        self.js("tell('The previews were not deleted', ['It went wrong.'])")
+        for _ in range(2):  # The app loads the page again if a message covers it. The user still sees this only once.
+            self.js("await load(data.timeline, tellNotCreated, 'b', data.project_id)")
+        self.assertEqual(self.dialog(), ["The previews were not deleted", "It went wrong.", "Close"])
+        self.js("$('#cancel').click()")
+        self.assertEqual(self.dialog(), self.CUT)
+        self.js("$('#cancel').click()")
+        self.assertIsNone(self.dialog())
+
     def test_app_stays_open_if_python_stops_while_it_waits_to_quit(self):
         self.reject_and_create()
         self.tell("quit")
