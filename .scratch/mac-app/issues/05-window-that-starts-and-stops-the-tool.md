@@ -2,7 +2,7 @@
 
 Type: prototype
 Label: wayfinder:prototype
-Status: open
+Status: claimed
 Blocked by: 01
 
 ## Question
