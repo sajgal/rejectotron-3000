@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try the page in the app's own web view, with Page.swift, ResolveCheck.swift and a stand-in for Resolve.
+"""Try the page in the app's own web view, with Page.swift, Quitting.swift, ResolveCheck.swift and a stand-in for Resolve.
 
 You see no window. Resolve is not needed.
 
@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parent
 # It adds to CLIPS_IN_RESOLVE from test_server.py. The file "project" has the ID of the open project. Each project has two
 # timelines with the same clips, "timeline-of-ID" and "second-of-ID". The first is open, or the second while the file "second"
 # exists. While the file "deleted" exists, the first ones are deleted. While the file "hold" exists, reading a timeline waits,
-# and the file "reading" says that it does. A creation goes on while the file "slow" exists, and the file "creating" says that it
-# began. It fails if the file "fail" exists. Otherwise it writes "finished" and the clean timeline is the second one.
+# and the file "reading" says that it does. A creation goes on while the file "slow" exists. It fails if the file "fail" exists.
+# Otherwise it writes the file "finished", and the clean timeline is the second one.
 STAND_IN = """
 import pathlib, time
 FOLDER = pathlib.Path(__file__).parent.parent
@@ -59,7 +59,6 @@ def other_items_count(everything, judged, each):
     return 0
 
 def create_clean_timeline(project, original, rejected, remember, forget):
-    (FOLDER / "creating").touch()
     while (FOLDER / "slow").exists():
         time.sleep(0.01)
     if (FOLDER / "fail").exists():
@@ -102,7 +101,7 @@ let quitting = Quitting()
 app.quitting = quitting
 page.onCreation = {
     creating = $0 == .started
-    quitting.creation($0)
+    quitting.creationChanged(to: $0)
 }
 // As in AppDelegate, the page is not in the window while a message is.
 quitting.onWait = {
@@ -326,13 +325,15 @@ class PageTest(test_server.ServerTest):
 
     FINISHING = "Finishing your clean timeline"
 
-    def quit_during_creation(self):
-        """The user rejects clip b, starts a creation and chooses Quit before it is done."""
+    def quit_during_creation(self, pause="slow", *clips):
+        """The user rejects clip b, starts a creation and chooses Quit before it is done. The file "pause" says where it waits.
+        With clips, the timeline is edited just before."""
         self.show_clip("one", 1)
         self.js("decide('no'); askCreate()")
-        (self.folder / "slow").touch()
+        if clips:
+            self.edit(*clips)
+        (self.folder / pause).touch()
         self.js("$('#go').click()")
-        self.wait_until((self.folder / "creating").exists, "The creation did not start")
         self.wait_until(lambda: self.tell("creating"), "The app does not know about the creation")
         self.tell("quit")
         self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
@@ -363,19 +364,12 @@ class PageTest(test_server.ServerTest):
         self.wait_until_app_ends()
 
     def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
-        self.show_clip("one", 1)
-        self.js("decide('no'); askCreate()")
-        self.edit("a", "b", "c")
-        (self.folder / "hold").touch()
-        self.js("$('#go').click()")
-        self.wait_until(lambda: self.tell("creating"), "The app does not know about the creation")
-        self.tell("quit")
-        self.wait_until(lambda: self.tell("title") == self.FINISHING, "The window does not say that the app is finishing")
+        self.quit_during_creation("hold", "a", "b", "c")
         (self.folder / "hold").unlink()
         self.wait_until(self.dialog, "The page does not ask again")
         self.assertIn("The timeline changed in Resolve", self.dialog()[1])
         self.assertIsNone(self.tell("title"))
-        self.assertFalse((self.folder / "creating").exists())
+        self.assertFalse((self.folder / "finished").exists())
 
     def test_quit_does_not_wait_for_a_question_or_a_read(self):
         self.show_clip("one", 1)

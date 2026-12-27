@@ -11,7 +11,7 @@ import AppKit
     }
 
     /// Shows its window, also from the Dock, and ends this copy.
-    static func bringToFront(_ first: NSRunningApplication) {
+    static func handOver(to first: NSRunningApplication) {
         testLog("second copy: \(first.processIdentifier) runs already")
         guard let url = first.bundleURL else { return NSApp.terminate(nil) }
         // This does what a click on the Dock icon does. It starts nothing, because that copy runs.
@@ -20,7 +20,7 @@ import AppKit
         }
     }
 
-    /// macOS knows no start time for a copy that was not opened through the Finder, so that one counts as the oldest.
+    /// The launch date is nil for a copy that was started from the terminal without "open". That one counts as the oldest.
     private static func start(_ copy: NSRunningApplication) -> (Date, pid_t) {
         (copy.launchDate ?? .distantPast, copy.processIdentifier)
     }

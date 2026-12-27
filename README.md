@@ -16,7 +16,7 @@ This makes a test build in `build/test`. It has its own bundle identifier, `loca
 
 Open the app and Resolve in any order. If the app cannot show clips, the window says why and what to do. It checks every 2 seconds and goes on by itself once a timeline is open. After Resolve quits and comes back, the app returns to the same timeline and clip. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
 
-Closing the window quits the app. If a clean timeline is being created, the window says "Finishing your clean timeline", and the app quits once it is done. If the creation fails, the app shows the error and stays open. If you force the app to quit meanwhile, its Python process finishes the timeline and then ends. If Resolve hangs meanwhile, force Resolve to quit. The creation then fails, and you can quit the app.
+Closing the window quits the app. If a clean timeline is being created, the window says "Finishing your clean timeline", and the app quits once it is done. If the creation fails, the app shows the error and stays open. If you force the app to quit during the creation, its Python process finishes the timeline and then ends. If Resolve hangs during the creation, force Resolve to quit. The creation then fails, and you can quit the app.
 
 One copy of the app runs at a time. A second one brings the window of the first to the front and quits. A test build and the public app count as two apps, so both can run at once.
 
@@ -105,7 +105,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Quitting.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 

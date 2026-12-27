@@ -13,12 +13,12 @@ import SwiftUI
     private var server: PythonServer?
     private var message: Message?
     private var lastCase: ResolveCase?
-    /// Whether a creation failed and the clips were not shown since. The page has the error, and a message may cover it.
-    private var hasFailedCreation = false
+    /// Whether a creation gave no clean timeline and the clips were not shown since. The page has the error, and a message may cover it.
+    private var wasNotCreated = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let first = FirstCopy.find() {
-            FirstCopy.bringToFront(first)
+            FirstCopy.handOver(to: first)
             return
         }
         NSWindow.allowsAutomaticWindowTabbing = false // Leaves the tab items out of the menus.
@@ -37,7 +37,7 @@ import SwiftUI
         NSApp.activate()
 
         page.onStarted = { [weak self] in self?.watcher.checkNow() }
-        page.onCreation = { [weak self] in self?.creation($0) }
+        page.onCreation = { [weak self] in self?.creationChanged(to: $0) }
         quitting.onWait = { [weak self] in
             self?.show(message: .finishing)
             self?.bringToFront() // The window may be in the Dock or hidden.
@@ -84,16 +84,14 @@ import SwiftUI
         if found != lastCase { testLog("case: \(found)") }
         lastCase = found
         page.show(found)
-        var message = found.message
-        if message == nil { hasFailedCreation = false }
-        if let text = message?.text, hasFailedCreation { message?.text = "The timeline was not created. " + text }
-        show(message: message)
+        if found.message == nil { wasNotCreated = false }
+        show(message: wasNotCreated ? found.message?.afterFailedCreation : found.message)
     }
 
-    private func creation(_ news: Creation) {
-        hasFailedCreation = news == .failed
-        quitting.creation(news)
-        watcher.isPaused = news == .started
+    private func creationChanged(to state: CreationState) {
+        wasNotCreated = state == .notCreated
+        quitting.creationChanged(to: state)
+        watcher.isPaused = state == .started
     }
 
     private func bringToFront() {
@@ -158,16 +156,17 @@ import SwiftUI
 
     /// Python does not run, so the state of Resolve does not matter any more.
     private func stop(_ message: Message) {
-        quitting.creation(.failed) // Nobody else may say so any more.
         watcher.stop()
+        if watcher.isPaused { creationChanged(to: .notCreated) } // The page may not have reported it yet.
         page.cover()
-        show(message: message)
+        show(message: wasNotCreated ? message.afterFailedCreation : message)
     }
 
     /// For the test log: who asked the app to quit. macOS gives a reason at a logout, a restart and a shutdown.
     private var quitReason: String {
         guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEQuitApplication else { return "by the user" }
-        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.typeCodeValue
-        return "by an event" + (reason.map { " with the reason " + NSFileTypeForHFSTypeCode($0) } ?? "")
+        let key = AEKeyword(kAEQuitReason)
+        let reason = event.attributeDescriptor(forKeyword: key) ?? event.paramDescriptor(forKeyword: key)
+        return "by an event" + (reason.map { " with the reason " + NSFileTypeForHFSTypeCode($0.typeCodeValue) } ?? "")
     }
 }

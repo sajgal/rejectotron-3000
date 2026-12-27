@@ -4,7 +4,7 @@ import WebKit
 @MainActor final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let web: WKWebView
     /// Called before a clean timeline is created, and once with the result.
-    var onCreation: ((Creation) -> Void)?
+    var onCreation: ((CreationState) -> Void)?
     /// Called when the page can take calls.
     var onStarted: (() -> Void)?
     /// Called with an address after a click on a button that leads out of the app.
@@ -55,7 +55,7 @@ import WebKit
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = [] // Sound is on from the first clip.
         configuration.websiteDataStore = .nonPersistent()
-        // WebKit would stop the page after a few seconds without a window, and nobody would hear how a creation ended.
+        // WebKit would stop the page after a few seconds without a window, and the app would not get the result of a creation.
         configuration.preferences.inactiveSchedulingPolicy = .none
         web = WKWebView(frame: .zero, configuration: configuration)
         web.underPageBackgroundColor = Self.background
@@ -174,7 +174,7 @@ import WebKit
         case .created:
             onCreation?(.finished)
         case .notCreated:
-            onCreation?(.failed)
+            onCreation?(.notCreated)
         case .open:
             guard let page = body["page"] as? String, let address = Self.addresses[page] else { return }
             onOpen?(URL(string: address)!)

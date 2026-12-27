@@ -1,12 +1,12 @@
 import AppKit
 
 /// What the page says about the creation of a clean timeline.
-enum Creation {
+enum CreationState {
     case started
     case finished
     /// There is no clean timeline. The page shows the error, or asks again because the original changed.
-    case failed
-    /// The page was loaded again. If a creation was running, Python still finishes it, but nobody gets the result.
+    case notCreated
+    /// The page was loaded again. If a creation was running, Python still finishes it, but the app does not get the result.
     case unknown
 }
 
@@ -29,11 +29,11 @@ enum Creation {
         return .terminateLater
     }
 
-    func creation(_ news: Creation) {
-        isCreating = news == .started
+    func creationChanged(to state: CreationState) {
+        isCreating = state == .started
         guard isWaiting, !isCreating else { return }
         isWaiting = false
-        let isQuitting = news != .failed
+        let isQuitting = state != .notCreated
         testLog("quit: " + (isQuitting ? "goes on" : "is cancelled"))
         if !isQuitting { onStay?() }
         NSApp.reply(toApplicationShouldTerminate: isQuitting)
