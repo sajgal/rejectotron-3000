@@ -44,7 +44,10 @@ def get_timeline(project, timeline_id):
 def judged_items(timeline):
     return []
 
-def other_items_count(timeline):
+def timeline_base(timeline):
+    return None
+
+def other_items_count(timeline, judged, each):
     return 0
 
 def create_clean_timeline(project, original, rejected, remember, forget):
@@ -61,7 +64,7 @@ CLIPS_IN_RESOLVE = """
 class Timeline:
     GetUniqueId = lambda self: "timeline-1"
     GetName = lambda self: "Cut"
-    GetItemsByUniqueIds = lambda self, ids: ids
+    GetItemsByUniqueIds = lambda self, ids: [next((i for i in judged_items(self) if i["id"] == x), None) for x in ids]
 
 class Project:
     GetUniqueId = lambda self: "project-1"
@@ -81,15 +84,27 @@ def judged_items(timeline):
     import json, pathlib
     return json.loads((pathlib.Path(__file__).parent.parent / "clips.json").read_text())
 
-def clip_info(timeline, item):
+def connection_state():
+    return {"state": "ready", "project": Project().GetUniqueId()}
+
+def timeline_base(timeline):
+    return None
+
+def clip_info(item, base):
     return {"name": item["id"], "start": 0, "seconds": 1, "speed": 100, "source": [10, 34], "fps": 24.0, **item}
+
+def clip_place(item, base):
+    return {k: clip_info(item, base)[k] for k in ("id", "start", "seconds", "speed", "source")}
+
+def source_range(item):
+    return clip_info(item, None)["source"]
 
 def frame_strip(item):
     import base64
     picture = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
-    return picture, {"width": 60, "height": 10, "columns": 6, "rows": 1, "cellWidth": 10, "cellHeight": 10}
+    return picture, {"width": 96, "height": 9, "columns": 6, "rows": 1, "cellWidth": 16, "cellHeight": 9}
 
-def other_items_count(timeline):
+def other_items_count(timeline, judged, each):
     return 0
 """
 
@@ -121,6 +136,73 @@ class Resolve:
 
 def scriptapp(name):
     return None if state() == "closed" else Resolve()
+"""
+
+# A stand-in for Resolve's own scripting module, with one open timeline. Unlike CLIPS_IN_RESOLVE, it runs the real resolve_ops.py.
+# items.json holds ID -> start, end, first and last source frame, and speed. None stands for what Resolve answers in the middle
+# of an edit. Each call on an item takes as many seconds as the file "delay" says. While the file "stuck" exists, a call on the
+# timeline does not end, and the file "asked" says that it began.
+EDITED_TIMELINE = """
+import base64, json, pathlib, time
+FOLDER = pathlib.Path(__file__).parent.parent
+
+def items():
+    return {key: Item(key, *rest) for key, rest in json.loads((FOLDER / "items.json").read_text()).items()}
+
+class Media:
+    GetClipProperty = lambda self: {"File Path": "", "FPS": "24"}
+
+class Item:
+    def __init__(self, *values):
+        self.values = values
+    def get(self, n):
+        time.sleep(float((FOLDER / "delay").read_text()))
+        return self.values[n]
+    GetUniqueId = lambda self: self.get(0)
+    GetName = lambda self: "Clip"
+    GetType = lambda self: "video"
+    GetMediaPoolItem = lambda self: Media()
+    GetLinkedItems = lambda self: []
+    GetStart = lambda self: self.get(1)
+    GetEnd = lambda self: self.get(2)
+    GetSourceStartFrame = lambda self: self.get(3)
+    GetSourceEndFrame = lambda self: self.get(4)
+    GetSpeed = lambda self: self.get(5) and {"Percentage": self.values[5]}
+    def ExportThumbnails(self, frames, options):
+        picture = json.dumps(self.values[3:5]).encode()
+        layout = dict(width=60, height=10, columns=6, rows=1, cellWidth=10, cellHeight=10)
+        return {"success": True, "data": base64.b64encode(picture).decode(), **layout}
+
+class Timeline:
+    GetUniqueId = lambda self: "timeline-1"
+    GetName = lambda self: "Cut"
+    GetSettings = lambda self: {"timelineFrameRate": "24"}
+    GetStartFrame = lambda self: 1000
+    GetTrackCount = lambda self, kind: 1 if kind == "video" else 0
+    GetItemsByUniqueIds = lambda self, ids: [items().get(i) for i in ids]
+    def GetItemListInTrack(self, kind, n):
+        while (FOLDER / "stuck").exists():
+            (FOLDER / "asked").touch()
+            time.sleep(0.01)
+        return list(items().values())
+
+class Project:
+    GetUniqueId = lambda self: "project-1"
+    GetName = lambda self: "Project"
+    GetCurrentTimeline = lambda self: Timeline()
+    GetTimelineCount = lambda self: 1
+    GetTimelineByIndex = lambda self, n: Timeline()
+    GetTimelineFromUniqueId = lambda self, timeline_id: Timeline() if timeline_id == "timeline-1" else None
+
+class Manager:
+    GetCurrentProject = lambda self: Project()
+
+class Resolve:
+    IsStudio = lambda self: True
+    GetProjectManager = lambda self: Manager()
+
+def scriptapp(name):
+    return Resolve()
 """
 
 # A stand-in for the preview program. The film says what it does. It writes its arguments into the preview.
@@ -403,6 +485,134 @@ class ResolveStateTest(ServerTest):
         self.assertEqual(self.ask("/api/session?timeline=gone", Cookie=self.cookie)[0], 404)
 
 
+class TimelineEditTest(ServerTest):
+    """What Python answers about a timeline that is edited in Resolve."""
+
+    cookie = "secret=" + SECRET
+    A, B, C = [1000, 1048, 0, 48, 100], [1048, 1072, 60, 84, 100], [1072, 1120, 20, 68, 100]
+
+    def setUp(self):
+        super().setUp()
+        (self.code / "DaVinciResolveScript.py").write_text(EDITED_TIMELINE)
+        self.delay(0)
+        self.edit(a=self.A, b=self.B, c=self.C)
+        self.ready_app()
+
+    def edit(self, **items):
+        new = self.folder / "items.new"
+        new.write_text(json.dumps(items))
+        new.replace(self.folder / "items.json")
+
+    def delay(self, seconds):
+        (self.folder / "delay").write_text(str(seconds))
+
+    def get(self, path):
+        status, answer = self.ask(path, Cookie=self.cookie)
+        self.assertEqual(status, 200, answer)
+        return json.loads(answer)
+
+    def check(self):
+        """What the check that the app makes every 2 seconds says about the timeline on screen."""
+        return self.get("/api/resolve?timeline=timeline-1")
+
+    def decide(self, clip, value):
+        body = {"timeline": "timeline-1", "clip": clip, "value": value}
+        self.assertEqual(self.ask("/api/decision", body, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+
+    def test_check_names_the_same_list_until_a_clip_changes(self):
+        shown = self.get("/api/session")["list_id"]
+        self.assertEqual(self.check(), {"state": "ready", "project": "project-1", "timeline": "timeline-1", "list_id": shown})
+        a, b, c = self.A, self.B, self.C
+        for what, items in {
+            "a clip was removed": dict(a=a, c=c),
+            "a clip was added": dict(a=a, b=b, c=c, d=[1200, 1224, 0, 24, 100]),
+            "a clip has another ID": dict(a=a, x=b, c=c),
+            "a clip was moved": dict(a=a, b=b, c=[1080, 1128, 20, 68, 100]),
+            "a clip was made shorter": dict(a=a, b=b, c=[1072, 1119, 20, 68, 100]),
+            "a clip shows another part of its file": dict(a=a, b=b, c=[1072, 1120, 21, 69, 100]),
+            "a clip has another speed": dict(a=a, b=b, c=[1072, 1120, 20, 68, -100]),
+        }.items():
+            with self.subTest(what):
+                self.edit(**items)
+                changed = self.check()["list_id"]
+                self.assertNotEqual(changed, shown)
+                self.assertEqual(self.get("/api/clips?timeline=timeline-1")["list_id"], changed)
+        self.edit(a=a, b=b, c=c)
+        self.assertEqual(self.check()["list_id"], shown)
+
+    def test_new_list_has_the_saved_decisions_of_its_clips(self):
+        self.decide("a", "yes")
+        self.decide("b", "no")
+        self.edit(a=self.A, c=self.C)
+        shown = self.get("/api/clips?timeline=timeline-1")
+        self.assertEqual([(clip["id"], clip["start"], clip["source"]) for clip in shown["clips"]], [("a", 0, [0, 48]), ("c", 72, [20, 68])])
+        self.assertEqual((shown["decisions"], shown["others"]), ({"a": "yes"}, 0))
+        self.edit(a=self.A, b=self.B, c=self.C)  # An undo brings the clip back with its ID.
+        self.assertEqual(self.get("/api/clips?timeline=timeline-1")["decisions"], {"a": "yes", "b": "no"})
+
+    def test_list_that_is_read_in_the_middle_of_an_edit_is_not_used(self):
+        self.edit(a=self.A, b=[1048, 1072, None, None, 100])
+        self.assertEqual(self.check(), {"state": "ready", "project": "project-1"})
+        self.assertEqual(self.ask("/api/clips?timeline=timeline-1", Cookie=self.cookie)[0], 409)
+
+    def test_check_of_a_timeline_that_is_gone_still_says_that_resolve_is_ready(self):
+        self.assertEqual(self.get("/api/resolve?timeline=gone"), {"state": "ready", "project": "project-1"})
+
+    def strip(self, key):
+        """The key of the still frames that Python made, and their picture, which here is the source range."""
+        layout = self.get("/api/strip?timeline=timeline-1&clip=" + key)
+        status, picture = self.ask("/strip.jpg?clip=" + layout["key"], Cookie=self.cookie)
+        self.assertEqual(status, 200)
+        return layout["key"], json.loads(picture)
+
+    def test_still_frames_belong_to_a_clip_and_its_source_range(self):
+        self.get("/api/session")
+        self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
+        self.edit(a=[1000, 1040, 0, 40, 100])
+        # The page has not heard of the edit yet, so its old frames stay the old ones.
+        self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
+        self.assertEqual(self.strip("a:0-40"), ("a:0-40", [0, 40]))
+
+    def test_still_frames_of_an_edited_clip_are_not_kept_for_its_old_range(self):
+        self.get("/api/session")
+        self.edit(a=[1000, 1040, 0, 40, 100])
+        self.assertEqual(self.strip("a:0-48"), ("a:0-40", [0, 40]))
+        self.edit(a=self.A)
+        self.assertEqual(self.strip("a:0-48"), ("a:0-48", [0, 48]))
+
+    def in_background(self, action):
+        thread = threading.Thread(target=action, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+        return thread
+
+    def test_still_frames_do_not_wait_for_the_check_of_a_long_timeline(self):
+        self.edit(**{"clip%d" % n: [1000 + n * 24, 1024 + n * 24, 0, 24, 100] for n in range(200)})
+        self.delay(0.002)
+        for path in ("/api/resolve?timeline=timeline-1", "/api/clips?timeline=timeline-1"):
+            with self.subTest(path):
+                check = self.in_background(lambda: self.get(path))
+                time.sleep(0.6)  # Long enough to be past the list of the clips.
+                started = time.monotonic()
+                self.strip("clip%d:0-24" % (len(path) % 7))
+                self.assertLess(time.monotonic() - started, 0.7)
+                self.assertTrue(check.is_alive(), "The check was too fast for this test")
+                check.join(10)
+
+    def test_decisions_and_previews_do_not_wait_while_a_call_to_resolve_hangs(self):
+        self.get("/api/session")
+        (self.folder / "stuck").touch()
+        self.addCleanup((self.folder / "stuck").unlink, missing_ok=True)
+        check = self.in_background(self.check)
+        self.wait_until((self.folder / "asked").exists, "The check did not reach Resolve")
+        started = time.monotonic()
+        self.decide("a", "no")
+        self.get("/api/previews?want=a:0-48")
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertTrue(check.is_alive())
+        (self.folder / "stuck").unlink()
+
+
 class PreviewTest(ServerTest):
     cookie = "secret=" + SECRET
 
@@ -423,7 +633,7 @@ class PreviewTest(ServerTest):
 
     def want(self, *clips):
         """The state of the first clip. The app makes the previews in this order."""
-        status, answer = self.ask("/api/previews?want=" + ",".join(clips), Cookie=self.cookie)
+        status, answer = self.ask("/api/previews?want=" + ",".join(clip + ":10-34" for clip in clips), Cookie=self.cookie)
         self.assertEqual(status, 200, answer)
         return json.loads(answer)
 
@@ -433,7 +643,7 @@ class PreviewTest(ServerTest):
         return self.want(*clips)
 
     def preview(self, clip):
-        return self.ask("/preview.mp4?clip=" + clip, Cookie=self.cookie)
+        return self.ask("/preview.mp4?clip=%s:10-34" % clip, Cookie=self.cookie)
 
     def runs(self):
         path = self.films / "runs"
@@ -548,7 +758,7 @@ class PreviewTest(ServerTest):
     def test_still_frames_of_a_missing_file_are_made_again_once_it_is_back(self):
         """Resolve gives pictures that say "Media Offline" while the file is missing."""
         self.open_clips(gone=None)
-        sheet = lambda: json.loads(self.ask("/api/strip?timeline=timeline-1&clip=gone", Cookie=self.cookie)[1])
+        sheet = lambda: json.loads(self.ask("/api/strip?timeline=timeline-1&clip=gone:10-34", Cookie=self.cookie)[1])
         first = sheet()
         self.assertTrue(first["offline"])
         self.assertEqual(sheet(), first)
@@ -809,7 +1019,7 @@ class TerminalTest(ServerTest):
         self.environment["PATH"] = "%s:%s" % (self.folder, self.environment["PATH"])
         self.start_script()
         self.ask("/api/session")
-        state = lambda: json.loads(self.ask("/api/previews?want=a")[1])
+        state = lambda: json.loads(self.ask("/api/previews?want=a:10-34")[1])
         self.wait_until(lambda: state()["state"] != "working", "The preview did not end")
         self.assertEqual(state(), {"state": "failed", "reason": "other", "error": "no luck"})
         self.process.kill()  # Ends its output, so the next line cannot wait for ever.

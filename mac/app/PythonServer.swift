@@ -55,16 +55,21 @@ import Security
         }
     }
 
-    /// Whether Python can reach Resolve, or nil if it gave no answer. This can take seconds, because a call to Resolve can.
-    func askAboutResolve() async -> ResolveAnswer? {
+    /// Whether Python can reach Resolve and which clips the timeline on screen has, or nil if it gave no answer.
+    /// This can take seconds, because a call to Resolve can.
+    func askAboutResolve(timeline: String?) async -> ResolveAnswer? {
         guard let address else { return nil }
-        var request = URLRequest(url: URL(string: "http://localhost:\(address.port)/api/resolve")!)
+        var url = URL(string: "http://localhost:\(address.port)/api/resolve")!
+        if let timeline { url.append(queryItems: [URLQueryItem(name: "timeline", value: timeline)]) }
+        var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false // The session would replace the cookie with its own.
         request.setValue("secret=\(address.secret)", forHTTPHeaderField: "Cookie")
         guard let (data, response) = try? await session.data(for: request) else { return nil }
         // Python reports an error that it does not know. Without a connection to Resolve, there is nothing to show.
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return ResolveAnswer(state: .notConnected, project: nil) }
-        return try? JSONDecoder().decode(ResolveAnswer.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(ResolveAnswer.self, from: data)
     }
 
     /// The folders have the name of the bundle identifier, so a test build never touches the decisions of the public app.

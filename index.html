@@ -113,8 +113,9 @@
 <script>
 const $ = s => document.querySelector(s);
 let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, readFailed = false;
+let isShown = false, updating = false; // Whether the timeline is read and nothing covers it, and whether an edit in Resolve is being read.
 let soundOn = true, previewSpeed = 1;
-const stripCache = new Map();
+const stripCache = new Map(); // By the key of the clip
 
 // Sends an event to the Mac app, which handles it in Page.swift. The terminal script has no app.
 const app = window.webkit?.messageHandlers?.app;
@@ -130,6 +131,8 @@ async function api(path, body) {
   return result;
 }
 
+// A trimmed clip keeps its ID but needs another preview and other still frames. clip_key in select_tool.py makes the same key.
+const keyOf = clip => `${clip.id}:${clip.source.join('-')}`;
 const decision = clip => data.decisions[clip.id];
 const count = value => data.clips.filter(c => decision(c) === value).length;
 const duration = s => s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s';
@@ -140,28 +143,29 @@ let queue = [], active = 0;
 function getStrips(wanted) {
   const fresh = [];
   for (const clip of wanted) {
-    const waiting = queue.find(job => job.clip === clip);
+    const waiting = queue.find(job => job.key === keyOf(clip));
     if (waiting) { queue = queue.filter(job => job !== waiting); fresh.push(waiting); }
-    else if (!stripCache.has(clip.id)) {
-      const job = { clip, timeline: data.timeline };
+    else if (!stripCache.has(keyOf(clip))) {
+      const job = { key: keyOf(clip), timeline: data.timeline };
       const promise = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
-      promise.catch(() => stripCache.delete(clip.id));
-      stripCache.set(clip.id, promise);
+      promise.catch(() => stripCache.delete(job.key));
+      stripCache.set(job.key, promise);
       fresh.push(job);
     }
   }
   queue = [...fresh, ...queue];
   while (active < 2 && queue.length) runStrip(queue.shift());
-  return wanted.map(clip => stripCache.get(clip.id));
+  return wanted.map(clip => stripCache.get(keyOf(clip)));
 }
-async function runStrip({ clip, timeline, resolve, reject }) {
+async function runStrip({ key, timeline, resolve, reject }) {
   active++;
   try {
-    const sheet = await api(`/api/strip?timeline=${timeline}&clip=${clip.id}`);
+    const sheet = await api(`/api/strip?timeline=${timeline}&clip=${key}`);
     sheet.image = new Image(); // Kept so the browser does not drop the picture.
-    sheet.image.src = sheet.url = `/strip.jpg?clip=${clip.id}&made=${sheet.made}`;
+    sheet.image.src = sheet.url = `/strip.jpg?clip=${sheet.key}&made=${sheet.made}`;
     await sheet.image.decode();
-    if (sheet.offline) stripCache.delete(clip.id); // Python makes it again once the file is back.
+    // Python makes it again once the file is back, or it is about a new source range that the page does not know yet.
+    if (sheet.offline || sheet.key !== key) stripCache.delete(key);
     resolve(sheet);
   } catch (error) { reject(error); }
   active--;
@@ -238,8 +242,7 @@ async function show(index) {
   const clip = data.clips[now], token = ++loadToken, video = $('#video');
   const current = () => token === loadToken;
   refresh();
-  $('#info strong').textContent = clip.name;
-  $('#info span').textContent = `${now + 1} of ${data.clips.length}, ${duration(clip.seconds)}` + (clip.speed === 100 ? '' : `, speed ${clip.speed}%`);
+  showInfo();
   video.pause(); video.removeAttribute('src'); video.load();
   $('#poster').hidden = false;
   $('#progress').hidden = true;
@@ -247,10 +250,21 @@ async function show(index) {
   [...$('#strip').children].forEach(blank);
   note('Preparing preview');
 
-  showStrip(clip, current).then(() => { if (current() && data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {}); });
+  showStrip(clip, current).then(() => { if (current()) prepareNextStrip(); });
 
   playWhenReady(clip, current);
 }
+
+function showInfo() {
+  const clip = data.clips[now];
+  $('#info strong').textContent = clip.name;
+  $('#info span').textContent = `${now + 1} of ${data.clips.length}, ${duration(clip.seconds)}` + (clip.speed === 100 ? '' : `, speed ${clip.speed}%`);
+}
+function prepareNextStrip() {
+  if (data.clips[now + 1]) getStrip(data.clips[now + 1]).catch(() => {});
+}
+// The state of the preview of the clip on screen. Python makes it and the next ones, and no others.
+const askForPreviews = () => api('/api/previews?want=' + data.clips.slice(now, now + 7).map(keyOf).join(','));
 
 async function showStrip(clip, current) {
   try {
@@ -263,11 +277,10 @@ async function showStrip(clip, current) {
 
 // It keeps asking after every failure except "other", because the user can fix the rest while the clip is on screen.
 async function playWhenReady(clip, current, playErrors = 0) {
-  const want = data.clips.slice(now, now + 7).map(c => c.id).join(',');
   let failedAt = 0, wasOffline = false;
   while (current() && view === 'review') {
     let preview;
-    try { preview = await api('/api/previews?want=' + want); }
+    try { preview = await askForPreviews(); }
     catch (error) { if (current()) note(error.message); return; }
     if (!current()) return;
     const isOffline = preview.reason === 'offline';
@@ -316,7 +329,7 @@ function setRate() {
 
 async function play(clip) {
   const video = $('#video');
-  video.src = '/preview.mp4?clip=' + clip.id;
+  video.src = '/preview.mp4?clip=' + keyOf(clip);
   setRate();
   video.muted = !soundOn;
   video.onplaying = () => { $('#poster').hidden = true; $('#progress').hidden = false; };
@@ -353,7 +366,7 @@ async function decide(value) {
 const seen = new IntersectionObserver(entries => {
   const cells = entries.filter(e => e.isIntersecting).map(e => e.target);
   cells.forEach(cell => seen.unobserve(cell));
-  getStrips(cells.map(cell => data.clips[cell.dataset.n]))
+  getStrips(cells.map(cell => cell.clip))
     .forEach((strip, n) => strip.then(s => paint(cells[n], s, 2)).catch(() => {}));
 }, { root: $('#grid'), rootMargin: '200px' });
 
@@ -365,17 +378,29 @@ function setView(next) {
   if (view === 'review') return show(now);
   loadToken++;
   $('#video').pause();
-  $('#grid').replaceChildren(...data.clips.map((clip, n) => {
-    const button = document.createElement('button'), cell = document.createElement('div'), p = document.createElement('p');
-    button.className = decision(clip) || '';
-    button.onclick = () => { now = n; setView('review'); };
-    cell.className = 'cell'; cell.dataset.n = n;
-    for (const text of [clip.name, decision(clip) || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
-    button.append(cell, p);
-    seen.observe(cell);
-    return button;
-  }));
+  $('#grid').replaceChildren(...data.clips.map(makeTile));
   $('#grid').children[now]?.scrollIntoView({ block: 'center' });
+}
+
+function makeTile(clip) {
+  const button = document.createElement('button'), cell = document.createElement('div'), p = document.createElement('p');
+  button.className = decision(clip) || '';
+  button.onclick = () => { now = data.clips.findIndex(c => c.id === clip.id); setView('review'); };
+  button.dataset.key = keyOf(clip);
+  cell.className = 'cell'; cell.clip = clip;
+  for (const text of [clip.name, decision(clip) || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
+  button.append(cell, p);
+  seen.observe(cell);
+  return button;
+}
+
+// Keeps the tiles of clips that did not change, so their pictures do not flicker. Decisions do not change in the overview.
+function updateGrid() {
+  const grid = $('#grid'), top = grid.scrollTop, focused = document.activeElement;
+  const old = new Map([...grid.children].map(tile => [tile.dataset.key, tile]));
+  grid.replaceChildren(...data.clips.map(clip => old.get(keyOf(clip)) || makeTile(clip)));
+  grid.scrollTop = top;
+  if (grid.contains(focused)) focused.focus({ preventScroll: true });
 }
 
 // Dialogs open one after another, in the order of the calls.
@@ -420,12 +445,14 @@ function askCreate(changed) {
 async function runCreate(shown) {
   busy = true; dialogs = []; loadToken++; $('#video').pause(); refresh();
   $('#create').textContent = 'Creating timeline';
-  let timeline = shown.timeline, report;
+  let timeline = shown.timeline, report, clip;
   tellApp('creating');
   try {
     const r = await api('/api/create', shown);
-    if (r.changed) report = loaded => { if (loaded) askCreate(true); };
-    else {
+    if (r.changed) {
+      clip = data.clips[now]?.id;
+      report = loaded => { if (loaded) askCreate(true); };
+    } else {
       timeline = r.timeline;
       report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
     }
@@ -433,7 +460,7 @@ async function runCreate(shown) {
   tellApp('created');
   busy = false;
   $('#create').textContent = 'Create clean timeline';
-  await load(timeline, report);
+  await load(timeline, report, clip);
 }
 
 function askAboutUnfinished({ id, name }) {
@@ -490,20 +517,58 @@ async function load(timeline, report, clip) {
   readFailed = false;
   document.title = 'Rejectotron 3000: ' + data.project;
   $('#timeline').replaceChildren(...data.timelines.map(t => new Option(t.name, t.id, false, t.id === data.timeline)));
-  $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
+  drawBar();
   const first = data.clips.findIndex(c => !decision(c)), last = data.clips.findIndex(c => c.id === clip);
   now = Math.max(0, last < 0 ? first : last);
   refresh();
   report?.(true);
   data.unfinished.forEach(askAboutUnfinished);
   warnIfOlder(!report && !clip);
+  isShown = true;
   tellApp('read');
   if (!data.clips.length) { $('#message').textContent = 'There are no clips on the first video track of this timeline.'; return; }
   $('#message').hidden = true;
   setView(last >= 0 ? view : first < 0 ? 'grid' : 'review');
 }
 
+function drawBar() {
+  $('#bar').replaceChildren(...data.clips.map((c, n) => { const i = document.createElement('i'); i.title = c.name; i.onclick = () => { now = n; setView('review'); }; return i; }));
+}
+
+// The app calls this every 2 seconds with what its check found in Resolve. If the timeline was edited, the page reads its clips
+// again while the user goes on. An answer that comes after the start of a load, a creation or a message is dropped.
+async function compareClips(timeline, listId) {
+  const isOutdated = () => isShown && !busy && data.timeline === timeline && data.list_id !== listId;
+  if (updating || !isOutdated()) return;
+  const read = reads;
+  updating = true;
+  try {
+    const answer = await api('/api/clips?timeline=' + timeline);
+    listId = answer.list_id;
+    if (read === reads && isOutdated()) updateClips(answer);
+  } catch {} // The next check tries again.
+  finally { updating = false; }
+}
+
+function updateClips({ clips, others, list_id, decisions }) {
+  if (!clips.length || !data.clips.length) { load(data.timeline, () => {}); return; }
+  const old = data.clips, clip = old[now], places = new Map(clips.map((c, n) => [c.id, n]));
+  // The page knows a decision before Python has saved it, so only clips that are new here take the saved one.
+  for (const c of old) if (places.has(c.id)) decisions[c.id] = decision(c);
+  Object.assign(data, { clips, others, list_id, decisions });
+  const next = old.slice(now).find(c => places.has(c.id));
+  now = next ? places.get(next.id) : clips.length - 1;
+  drawBar();
+  if (view === 'grid') { refresh(); updateGrid(); return; }
+  if (clips[now].id !== clip.id || keyOf(clips[now]) !== keyOf(clip) || clips[now].speed !== clip.speed) return show(now);
+  refresh();
+  showInfo();
+  prepareNextStrip();
+  askForPreviews().catch(() => {});
+}
+
 function hideClips() {
+  isShown = false;
   $('#video').pause();
   $('#review').hidden = $('#grid').hidden = $('#older').hidden = true;
   // The app tries again every 2 seconds, so the reason stays on screen until the timeline is read.

@@ -28,12 +28,18 @@ PREVIEWS = DATA / "previews"
 CACHE_LIMIT = 5 * 1024 ** 3
 PREVIEW_PROGRAM = None  # The app sets the path of its own program. The terminal script has none and uses ffmpeg.
 
-clips = {}  # clip id -> clip_info, filled when a timeline is loaded
-strips = {}  # clip id -> (jpeg bytes, layout), kept for this run only. The layout also says whether the file was missing.
+clips = {}  # clip key -> clip_info, filled when a timeline is loaded or edited
+strips = {}  # clip key -> (jpeg bytes, layout), kept for this run only. The layout also says whether the file was missing.
 
 # Held while something is written that must not stop halfway. The Mac app's start code takes it before it exits.
 # A function that needs ops.LOCK too takes this one first.
 MUST_FINISH = threading.Lock()
+
+
+def clip_key(clip):
+    """The clip ID and the source range, such as "<id>:0-48". A trimmed clip keeps its ID but needs another preview and other
+    still frames. index.html makes the same key."""
+    return "%s:%s-%s" % (clip["id"], *clip["source"])
 
 
 # --- Decisions on disk ----------------------------------------------------
@@ -149,9 +155,9 @@ class Previews:
 
     def __init__(self):
         self.wanted = []
-        self.running = None  # (clip id, process)
-        self.failed = {}  # clip id -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
-        self.tried = set()  # The IDs of clips that failed once for no known reason. They get one more try.
+        self.running = None  # (clip key, process)
+        self.failed = {}  # clip key -> {"reason", "error"}. The reason is "offline", "other" or one of FAILURE_REASONS.
+        self.tried = set()  # The keys of clips that failed once for no known reason. They get one more try.
         self.killed = False  # Whether the running process was killed here. Any other end by a signal is a crash.
         self.outdated = False  # Whether the user came back to the window after the running process started.
         self.deleting = False
@@ -161,26 +167,26 @@ class Previews:
 
     @staticmethod
     def path(clip):
-        key = json.dumps([clip["path"], clip["source"], clip["fps"]])
-        return PREVIEWS / (hashlib.sha1(key.encode()).hexdigest() + ".mp4")
+        content = json.dumps([clip["path"], clip["source"], clip["fps"]])
+        return PREVIEWS / (hashlib.sha1(content.encode()).hexdigest() + ".mp4")
 
-    def state(self, clip_id):
-        clip = clips.get(clip_id)
+    def state(self, key):
+        clip = clips.get(key)
         if not clip:
             return {"state": "failed", "reason": "other", "error": "This clip is no longer on the timeline."}
         if self.path(clip).exists():
             return {"state": "ready"}
-        failure = self.failed.get(clip_id)
+        failure = self.failed.get(key)
         return {"state": "failed", **failure} if failure else {"state": "working"}
 
-    def want(self, clip_ids):
+    def want(self, keys):
         """Make these previews in this order and no others. A clip whose missing file is back gets a new try."""
-        offline = [c for c in clip_ids if self.failed.get(c, {}).get("reason") == "offline"]
+        offline = [c for c in keys if self.failed.get(c, {}).get("reason") == "offline"]
         back = [c for c in offline if not is_missing(c)]
         with self.wake:
-            for clip_id in back:
-                self.failed.pop(clip_id, None)
-            self.wanted = [c for c in clip_ids if c in clips]
+            for key in back:
+                self.failed.pop(key, None)
+            self.wanted = [c for c in keys if c in clips]
             if self.running and self.running[0] not in self.wanted:
                 self._kill()
             self.wake.notify_all()
@@ -219,39 +225,39 @@ class Previews:
             self.killed = True
             self.running[1].kill()
 
-    def _fail(self, clip_id, error, reason="other"):
+    def _fail(self, key, error, reason="other"):
         """Remember why this clip cannot play. Without a known reason, it first gets one more try."""
-        if reason == "other" and is_missing(clip_id):
+        if reason == "other" and is_missing(key):
             reason = "offline"  # Its drive was disconnected while the preview was being made.
-        if reason == "other" and clips[clip_id]["path"] and clip_id not in self.tried:
-            self.tried.add(clip_id)
+        if reason == "other" and clips[key]["path"] and key not in self.tried:
+            self.tried.add(key)
             return
-        self.tried.discard(clip_id)
+        self.tried.discard(key)
         if reason in FAILURE_REASONS.values() and self.outdated:
             return  # The user may have fixed it since, so it is tried again.
         if not PREVIEW_PROGRAM:
             print("A clip has no preview: %s" % error, flush=True)  # The page does not show it. ffmpeg may be missing.
-        self.failed[clip_id] = {"reason": reason, "error": str(error)}
+        self.failed[key] = {"reason": reason, "error": str(error)}
 
     def _next(self):
         if self.deleting:
             return None
-        for clip_id in self.wanted:
-            if clip_id not in self.failed and clip_id in clips and not self.path(clips[clip_id]).exists():
-                return clip_id
+        for key in self.wanted:
+            if key not in self.failed and key in clips and not self.path(clips[key]).exists():
+                return key
         return None
 
     def _work(self):
         while True:
             with self.wake:
                 self.wake.wait_for(self._next)
-                clip_id = self._next()
-                clip = clips[clip_id]
+                key = self._next()
+                clip = clips[key]
                 if not clip["path"]:
-                    self._fail(clip_id, "This clip has no file of its own.")
+                    self._fail(key, "This clip has no file of its own.")
                     continue
-                if is_missing(clip_id):
-                    self._fail(clip_id, "The original file is offline.", "offline")
+                if is_missing(key):
+                    self._fail(key, "The original file is offline.", "offline")
                     continue
                 target = self.path(clip)
                 temp = target.with_suffix(".part")
@@ -259,9 +265,9 @@ class Previews:
                     PREVIEWS.mkdir(parents=True, exist_ok=True)  # Anyone may empty a folder of caches at any time.
                     process = subprocess.Popen(preview_command(clip, temp), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                 except OSError as error:
-                    self._fail(clip_id, error)
+                    self._fail(key, error)
                     continue
-                self.running = (clip_id, process)
+                self.running = (key, process)
                 self.killed = False
                 self.outdated = False
             errors = process.communicate()[1].decode(errors="replace").strip()
@@ -270,12 +276,12 @@ class Previews:
                 if process.returncode == 0:
                     try:
                         temp.replace(target)
-                        self.tried.discard(clip_id)
+                        self.tried.discard(key)
                     except OSError as error:
-                        self._fail(clip_id, error)
+                        self._fail(key, error)
                 elif not self.killed:
                     reason = FAILURE_REASONS.get(process.returncode, "other") if PREVIEW_PROGRAM else "other"
-                    self._fail(clip_id, errors.splitlines()[-1] if errors else "The preview failed.", reason)
+                    self._fail(key, errors.splitlines()[-1] if errors else "The preview failed.", reason)
                 with contextlib.suppress(OSError):
                     self._remove_half_made()
                     self._trim_cache()
@@ -302,17 +308,56 @@ class Previews:
 # --- Requests from the page -----------------------------------------------
 
 
+def in_turns(items, action):
+    """The result of the action for each item. In between, other requests get a chance to use Resolve.
+
+    That works only if the caller does not hold ops.LOCK. A caller that needs the timeline to stay the same holds it.
+    """
+    results = []
+    for n in range(0, len(items), 20):
+        if n:
+            time.sleep(0.001)  # Without it, this thread would take the lock again before one that waits for it.
+        with ops.LOCK:
+            results += [action(item) for item in items[n : n + 20]]
+    return results
+
+
 def read_clips(timeline):
     """The clips and the number of other items. The page shows them and sends them back when the user confirms.
 
-    Previews and the page look the clips up in the global clips, so this updates it too.
+    Previews look the clips up in the global clips, so this updates it too.
     """
-    found = [ops.clip_info(timeline, i) for i in ops.judged_items(timeline)]
-    clips.update({c["id"]: c for c in found})
+    with ops.LOCK:
+        judged, base = ops.judged_items(timeline), ops.timeline_base(timeline)
+    found = in_turns(judged, lambda item: ops.clip_info(item, base))
+    clips.update({clip_key(c): c for c in found})
     return {
         "clips": [{k: c[k] for k in ("id", "name", "start", "seconds", "speed", "source")} for c in found],
-        "others": ops.other_items_count(timeline),
+        "others": ops.other_items_count(timeline, judged, in_turns),
     }
+
+
+def list_id(found):
+    """A short text that is the same for two lists if no clip was added, removed, moved, trimmed or given another speed."""
+    places = [[c[k] for k in ("id", "start", "seconds", "speed", "source")] for c in found]
+    return hashlib.sha1(json.dumps(places).encode()).hexdigest()
+
+
+def read_for_page(timeline, timeline_id):
+    shown = read_clips(timeline)
+    decisions = load_state(timeline_id)["decisions"]
+    return {
+        **shown,
+        "list_id": list_id(shown["clips"]),
+        "decisions": {c["id"]: decisions[c["id"]] for c in shown["clips"] if c["id"] in decisions},
+    }
+
+
+def edited_clips(timeline_id):
+    """What the page needs after an edit in Resolve. The user goes on meanwhile, so this does not hold ops.LOCK for long."""
+    with ops.LOCK:
+        timeline = ops.get_timeline(ops.get_project(), timeline_id)
+    return read_for_page(timeline, timeline_id)
 
 
 def unfinished_to_ask_about(project):
@@ -325,9 +370,29 @@ def unfinished_to_ask_about(project):
         return []
 
 
-def resolve_state():
+def resolve_state(timeline_id):
+    """The state of Resolve and the list of the timeline on screen, for the check that the app makes every 2 seconds.
+
+    The list is left out if the timeline is not in the open project, or if it is being edited at this moment.
+    """
     with ops.LOCK:
-        return ops.connection_state()
+        state = ops.connection_state()
+    if state["state"] != "ready" or not timeline_id:
+        return state
+    try:
+        with ops.LOCK:
+            timeline = ops.get_timeline(ops.get_project(), timeline_id)
+            judged, base = ops.judged_items(timeline), ops.timeline_base(timeline)
+        places = in_turns(judged, lambda item: ops.clip_place(item, base))
+    except ops.NotConnected:
+        return {"state": "not connected"}
+    except ops.ResolveError:
+        return state
+    except TypeError as error:
+        if ops.is_from_stopped_resolve(error):
+            return {"state": "not connected"}
+        raise
+    return {**state, "timeline": timeline_id, "list_id": list_id(places)}
 
 
 def session(timeline_id):
@@ -337,16 +402,13 @@ def session(timeline_id):
         if not timeline:
             raise ops.ResolveError("Open a timeline in Resolve first.")
         timeline_id = timeline.GetUniqueId()
-        shown = read_clips(timeline)
-        decisions = load_state(timeline_id)["decisions"]
         newer = ops.newer_timeline(project, timeline)
         return {
             "project": project.GetName(),
             "project_id": project.GetUniqueId(),
             "timeline": timeline_id,
             "timelines": [{"id": t.GetUniqueId(), "name": t.GetName()} for t in ops.all_timelines(project)],
-            **shown,
-            "decisions": {c["id"]: decisions[c["id"]] for c in shown["clips"] if c["id"] in decisions},
+            **read_for_page(timeline, timeline_id),
             "next": ops.next_version_name(project, timeline.GetName()),
             "newer": newer and {"id": newer.GetUniqueId(), "name": newer.GetName()},
             "unfinished": unfinished_to_ask_about(project),
@@ -412,28 +474,32 @@ def answer_unfinished(body):
     return {}
 
 
-def is_missing(clip_id):
+def is_missing(key):
     """Whether the original file of this clip is missing. A clip without a file of its own misses none."""
-    path = clips.get(clip_id, {}).get("path")
+    path = clips.get(key, {}).get("path")
     return bool(path) and not os.path.isfile(path)
 
 
-def strip(timeline_id, clip_id):
-    """The layout of the still frames.
+def strip(timeline_id, key):
+    """The layout of the still frames. Its key differs from the one asked for if the clip was trimmed since.
 
     While the file is missing, they may only say "Media Offline". They are made again once it is back.
     """
-    missing = is_missing(clip_id)
-    old = strips.get(clip_id)
-    if not old or (old[1]["offline"] and not missing):
-        with ops.LOCK:
-            timeline = ops.get_timeline(ops.get_project(), timeline_id)
-            item = timeline.GetItemsByUniqueIds([clip_id])[0]
-            if not item:
-                raise ops.ResolveError("This clip is no longer on the timeline.")
-            picture, layout = ops.frame_strip(item)
-            strips[clip_id] = picture, {**layout, "offline": missing, "made": time.time_ns()}
-    return strips[clip_id][1]
+    missing = is_missing(key)
+    old = strips.get(key)
+    if old and (missing or not old[1]["offline"]):
+        return old[1]
+    clip_id = key.partition(":")[0]
+    with ops.LOCK:
+        timeline = ops.get_timeline(ops.get_project(), timeline_id)
+        item = timeline.GetItemsByUniqueIds([clip_id])[0]
+        if not item:
+            raise ops.ResolveError("This clip is no longer on the timeline.")
+        made = clip_key({"id": clip_id, "source": ops.source_range(item)})
+        picture, layout = ops.frame_strip(item)
+    layout = {**layout, "key": made, "offline": missing, "made": time.time_ns()}
+    strips[made] = picture, layout
+    return layout
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -495,9 +561,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == "/api/resolve":
-            self.reply(resolve_state())
+            self.reply(resolve_state(query.get("timeline")))
         elif url.path == "/api/session":
             self.reply(session(query.get("timeline")))
+        elif url.path == "/api/clips":
+            self.reply(edited_clips(query.get("timeline")))
         elif url.path == "/api/strip":
             self.reply(strip(query["timeline"], query["clip"]))
         elif url.path == "/api/previews":

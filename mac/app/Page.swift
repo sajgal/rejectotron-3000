@@ -43,6 +43,9 @@ import WebKit
     /// Whether the page has to read a timeline before it is shown.
     private var needsTimeline = true
     private var isCovered = false
+    /// The timeline whose clips the page shows, or nil while it shows none.
+    var timeline: String? { needsTimeline || isReading || isCovered ? nil : shownTimeline }
+    private var shownTimeline: String?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -84,6 +87,12 @@ import WebKit
         call("load(timeline, undefined, clip)", ["timeline": place?.timeline ?? NSNull(), "clip": place?.clip ?? NSNull()])
     }
 
+    /// Tells the page which list of clips the timeline has in Resolve. The page updates its own list if that is another one.
+    func compare(timeline: String, listId: String) {
+        guard timeline == self.timeline else { return }
+        call("compareClips(timeline, listId)", ["timeline": timeline, "listId": listId])
+    }
+
     /// Stops the video and forgets the clips, because a message covers the page.
     func cover() {
         guard !isCovered else { return }
@@ -121,6 +130,7 @@ import WebKit
             onStarted?()
         case .place:
             guard let project = body["project"] as? String, let timeline = body["timeline"] as? String else { return }
+            shownTimeline = timeline
             places[project] = Place(timeline: timeline, clip: body["clip"] as? String)
         case .read:
             isReading = false

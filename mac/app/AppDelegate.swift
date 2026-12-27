@@ -33,6 +33,7 @@ import SwiftUI
         page.onOpen = { NSWorkspace.shared.open($0) }
         watcher.ask = { [weak self] in await self?.askPython(resolve: $0) }
         watcher.onCase = { [weak self] in self?.show($0) }
+        watcher.onList = { [weak self] in self?.page.compare(timeline: $0, listId: $1) }
         watcher.start()
     }
 
@@ -84,7 +85,7 @@ import SwiftUI
 
     private func askPython(resolve: URL) async -> ResolveAnswer? {
         if server == nil { startPython(resolve: resolve) }
-        return await server?.askAboutResolve()
+        return await server?.askAboutResolve(timeline: page.timeline)
     }
 
     private func startPython(resolve: URL) {

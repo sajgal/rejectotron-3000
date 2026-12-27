@@ -12,6 +12,10 @@ struct ResolveAnswer: Decodable {
     let state: State
     /// The ID of the open project, if the state is ready.
     let project: String?
+    /// The timeline that the app asked about, if it is in the open project and nobody is editing it at this moment.
+    var timeline: String?
+    /// Another text after each edit that adds, removes, moves or trims a clip of that timeline or changes its speed.
+    var listId: String?
 }
 
 /// The running copy of Resolve.

@@ -90,6 +90,11 @@ class NoSuchTimeline(ResolveError):
     pass
 
 
+class HalfEdited(ResolveError):
+    def __init__(self):
+        super().__init__("The timeline is being edited in Resolve. Try again.")
+
+
 def is_from_stopped_resolve(error):
     """Whether this is what a call on an old object raises after Resolve has quit. It also stays so after a restart."""
     return isinstance(error, TypeError) and "'NoneType' object is not callable" in str(error)
@@ -171,26 +176,57 @@ def with_audio(items):
     return [x for i in items for x in [i] + linked_audio(i)]
 
 
-def clip_info(timeline, item):
-    media = item.GetMediaPoolItem()
-    props = media.GetClipProperty() or {}
-    fps = float(timeline.GetSettings()["timelineFrameRate"])
-    start = item.GetStart()
+def timeline_base(timeline):
+    """The start frame and the frame rate of the timeline, which clip_place and clip_info need."""
+    return timeline.GetStartFrame(), float(timeline.GetSettings()["timelineFrameRate"])
+
+
+def source_range(item):
+    source = item.GetSourceStartFrame(), item.GetSourceEndFrame()
+    if None in source:
+        raise HalfEdited()
+    return sorted(source)
+
+
+def clip_place(item, base):
+    """What an edit in Resolve can change about a clip.
+
+    A clip keeps its ID when it is moved, trimmed or split, and an undo brings back its old ID. In the middle of an edit,
+    Resolve answers None for a clip that it is changing or has just deleted.
+    """
+    first, fps = base
+    clip_id, start, end = item.GetUniqueId(), item.GetStart(), item.GetEnd()
+    if None in (clip_id, start, end):
+        raise HalfEdited()
     return {
-        "id": item.GetUniqueId(),
-        "name": item.GetName(),
-        "start": start - timeline.GetStartFrame(),
-        "seconds": (item.GetEnd() - start) / fps,
+        "id": clip_id,
+        "start": start - first,
+        "seconds": (end - start) / fps,
         "speed": (item.GetSpeed() or {}).get("Percentage", 100.0),
-        "source": sorted([item.GetSourceStartFrame(), item.GetSourceEndFrame()]),
-        "path": props.get("File Path") or "",
-        "fps": float(props.get("FPS") or fps),
+        "source": source_range(item),
     }
 
 
-def other_items_count(timeline):
-    """Items that a clean timeline leaves out, such as music, voice-over and titles."""
-    return len(ids(every_item(timeline)) - ids(with_audio(judged_items(timeline))))
+def clip_info(item, base):
+    media = item.GetMediaPoolItem()
+    if not media:
+        raise HalfEdited()
+    props = media.GetClipProperty() or {}
+    return {
+        **clip_place(item, base),
+        "name": item.GetName(),
+        "path": props.get("File Path") or "",
+        "fps": float(props.get("FPS") or base[1]),
+    }
+
+
+def other_items_count(timeline, judged, each):
+    """Items that a clean timeline leaves out, such as music, voice-over and titles.
+
+    Judged are the clips of judged_items. Each calls a function for every item of a list and returns the results.
+    """
+    left = set(each(list(every_item(timeline)), lambda i: i.GetUniqueId()))
+    return len(left.difference(*each(judged, lambda i: ids(with_audio([i])))))
 
 
 def frame_strip(item, count=6):

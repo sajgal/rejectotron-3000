@@ -11,9 +11,11 @@ import json
 import math
 import re
 import signal
+import statistics
 import struct
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import wave
@@ -129,7 +131,7 @@ def reads_clips(bench):
         [(0, 2, 100), (48, 1, 100), (72, 2, 100), (144, 1, 100), (192, 1, 200), (216, 1, 100), (240, 2, 100)],
     )
     expect("Items that are not judged", page["others"], 2)
-    first = select_tool.clips[page["clips"][0]["id"]]
+    first = select_tool.clips[select_tool.clip_key(page["clips"][0])]
     expect("File of the first clip", Path(first["path"]).name, bench.film_path.name)
     expect("Source frames of the first clip", first["source"], [0, 48])
     expect("Frame rate of the first clip", first["fps"], FPS)
@@ -139,8 +141,9 @@ def reads_clips(bench):
 @check("Renders the still frames of a clip")
 def renders_still_frames(bench):
     timeline = bench.example()
-    clip = ops.judged_items(timeline)[0].GetUniqueId()
+    clip = select_tool.clip_key(select_tool.session(timeline.GetUniqueId())["clips"][0])
     layout = select_tool.strip(timeline.GetUniqueId(), clip)
+    expect("Clip of the picture", layout["key"], clip)
     picture = select_tool.strips[clip][0]
     expect("Start of the picture, which is a JPEG", picture[:3], b"\xff\xd8\xff")
     if layout["columns"] * layout["rows"] < 6 or layout["width"] < 6:
@@ -335,9 +338,100 @@ def notices_a_changed_timeline(bench):
     expect("Clips kept with the new list", create_as_page(original, page)["kept"], 5)
 
 
+@check("Follows the edits of a timeline and keeps the ID of each clip")
+def follows_edits(bench):
+    timeline = bench.example()
+    timeline_id, first = timeline.GetUniqueId(), timeline.GetStartFrame()
+    page = select_tool.session(timeline_id)
+    names = {clip["id"]: "clip %d" % (n + 1) for n, clip in enumerate(page["clips"])}
+    items = ops.judged_items(timeline)
+
+    def check():
+        return select_tool.resolve_state(timeline_id)["list_id"]
+
+    def place(clip):
+        return names.get(clip["id"], "new"), clip["start"], clip["source"]
+
+    shown = {n: (n, start, source) for n, start, source in map(place, page["clips"])}
+    expect("The list without an edit", check(), page["list_id"])
+    # What each edit does, then the places of the clips that it changes. None is a clip that is gone.
+    edits = [
+        ("the end of clip 1 was trimmed", lambda: items[0].SetEnd(first + 40), {"clip 1": ("clip 1", 0, [0, 40])}),
+        ("the start of clip 4 was trimmed", lambda: items[3].SetStart(first + 150), {"clip 4": ("clip 4", 150, [16, 34])}),
+        ("clip 6 was moved", lambda: timeline.MoveItems([items[5]], {"startFrame": first + 312}, False), {"clip 6": ("clip 6", 312, [90, 114])}),
+        ("clip 7 got a new speed", lambda: items[6].SetSpeed({"Percentage": 200.0}), {"clip 7": ("clip 7", 240, [30, 120])}),  # Up to the end of its film.
+        (
+            "clip 2 was moved over the middle of clip 3, which splits it",
+            lambda: timeline.MoveItems([items[1]], {"startFrame": first + 84}, False),
+            {"clip 3": ("clip 3", 72, [20, 32]), "clip 2": ("clip 2", 84, [60, 84]), "new": ("new", 108, [56, 68])},
+        ),
+        ("clip 5 was removed", lambda: timeline.DeleteClips(ops.with_audio([items[4]]), False), {"clip 5": None}),
+    ]
+    last = page["list_id"]
+    for what, edit, changes in edits:
+        ops.open_timeline(bench.project, timeline)
+        if not edit():
+            raise Stop("Resolve could not edit the test timeline: %s" % what)
+        found = check()
+        expect("The list is another one after %s" % what, found != last, True)
+        edited = select_tool.edited_clips(timeline_id)
+        expect("The list that the page gets after %s" % what, edited["list_id"], found)
+        shown.update(changes)
+        expect("Clips after %s" % what, [place(c) for c in edited["clips"]], sorted(filter(None, shown.values()), key=lambda c: c[1]))
+        last = found
+
+
+@check("Makes new still frames for a trimmed clip and keeps the old ones for an undo")
+def still_frames_follow_a_trim(bench):
+    timeline = bench.example()
+    timeline_id, item = timeline.GetUniqueId(), ops.judged_items(timeline)[0]
+    before = select_tool.clip_key(select_tool.session(timeline_id)["clips"][0])
+    old = select_tool.strip(timeline_id, before)
+    if not item.SetEnd(timeline.GetStartFrame() + 24):
+        raise Stop("Resolve could not trim a clip of the test timeline.")
+    after = select_tool.clip_key(select_tool.edited_clips(timeline_id)["clips"][0])
+    expect("Clip of the new frames", select_tool.strip(timeline_id, after)["key"], after)
+    expect("Clip IDs", after.split(":")[0], before.split(":")[0])
+    expect("The new frames are other pictures", select_tool.strips[after][0] != select_tool.strips[before][0], True)
+    expect("The old frames", select_tool.strip(timeline_id, before), old)
+
+
+def times_the_check(bench, timeline):
+    """How long the 2 second check and the update after an edit take, and how long they make still frames wait."""
+    timeline_id = timeline.GetUniqueId()
+    keys = iter([select_tool.clip_key(c) for c in select_tool.session(timeline_id)["clips"]])
+
+    def seconds(action):
+        started = time.monotonic()
+        action()
+        return time.monotonic() - started
+
+    def frames():
+        return seconds(lambda: select_tool.strip(timeline_id, next(keys)))
+
+    alone = [frames() for _ in range(10)]
+    bench.say("Still frames alone: %.2f seconds, at most %.2f." % (statistics.median(alone), max(alone)))
+    for what, action in (
+        ("The check", lambda: select_tool.resolve_state(timeline_id)),
+        ("The update after an edit", lambda: select_tool.edited_clips(timeline_id)),
+    ):
+        took = statistics.median(seconds(action) for _ in range(5))
+        waits = []
+        for _ in range(3):
+            thread = threading.Thread(target=action)
+            thread.start()
+            while thread.is_alive():
+                waits.append(frames())
+            thread.join()
+        bench.say("%s: %.2f seconds. Still frames meanwhile: %.2f seconds, at most %.2f." % (what, took, statistics.median(waits), max(waits)))
+        if max(waits) > 1:
+            raise AssertionError("Still frames waited %.2f seconds for: %s" % (max(waits), what))
+
+
 def times_a_long_timeline(bench, count):
     """This is not a normal check, because it is slow. The option --clips runs it."""
     original = bench.long_timeline(count)
+    times_the_check(bench, original)
     rejected = [i.GetUniqueId() for i in ops.judged_items(original)[::3]]
     for clip in rejected:
         select_tool.decide({"timeline": original.GetUniqueId(), "clip": clip, "value": "no"})
@@ -357,7 +451,7 @@ def opens_a_film(bench):
     path = bench.film_path.with_name("holiday.mov")
     path.write_bytes(bench.film_path.read_bytes())
     clips = ops.judged_items(bench.films_timeline([path]))
-    expect("Clips from the film", [ops.clip_info(bench.project.GetCurrentTimeline(), c)["source"] for c in clips], [[24, 96]])
+    expect("Clips from the film", [ops.source_range(c) for c in clips], [[24, 96]])
     expect("Things that the next run would refuse", foreign_items(bench.project), [])
     bench.empty()
     expect("The test project is empty", is_empty(bench.project), True)

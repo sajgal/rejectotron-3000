@@ -34,7 +34,7 @@ def get_timeline(project, timeline_id):
         raise NoSuchTimeline("gone")
     return Timeline()
 
-def other_items_count(timeline):
+def other_items_count(timeline, judged, each):
     while (FOLDER / "hold").exists():
         (FOLDER / "reading").touch()
         time.sleep(0.01)
@@ -44,6 +44,8 @@ def other_items_count(timeline):
 # The app's side of the page, in a window that nobody sees. It reads one command per line and answers with one line of JSON.
 #   open PORT SECRET   load the page
 #   show PROJECT       Resolve is ready and has this project open
+#   timeline           the ID of the timeline that the check asks about, or null
+#   list TIMELINE ID   the check has found this list of clips on this timeline
 #   cover              a message appears in place of the page
 #   creating           whether a clean timeline is being created
 #   reload             what Reload in the right-click menu does
@@ -92,6 +94,11 @@ func answer(_ value: Any) {
             await untilStarted { page.open(port: Int(address[0])!, secret: address[1]) }
             answer(true)
         case "show": page.show(project: part[1]); answer(true)
+        case "timeline": answer(page.timeline ?? NSNull())
+        case "list":
+            let ids = part[1].split(separator: " ").map(String.init)
+            page.compare(timeline: ids[0], listId: ids[1])
+            answer(true)
         case "cover": page.cover(); answer(true)
         case "creating": answer(creating)
         case "return": page.checkAgain(); answer(true)
@@ -245,6 +252,182 @@ class PageTest(test_server.ServerTest):
         self.assertTrue(self.tell("creating"))
         self.tell("reload")
         self.assertFalse(self.tell("creating"))
+
+    def edit(self, *clips):
+        """Edit the timeline in Resolve. A clip is its name, or its name and what is not the usual about it."""
+        clips = [(clip, {}) if isinstance(clip, str) else clip for clip in clips]
+        film = lambda name: {"path": str(self.film)} if name == "a" else {"path": ""}
+        self.write_clips([{"id": name, **film(name), **rest} for name, rest in clips])
+
+    def write_clips(self, clips):
+        new = self.folder / "clips.new"
+        new.write_text(json.dumps(clips))
+        new.replace(self.folder / "clips.json")
+
+    def check(self):
+        """What the app does every 2 seconds while it shows the clips."""
+        timeline = self.tell("timeline")
+        if timeline:
+            status, answer = self.ask("/api/resolve?timeline=" + timeline, Cookie="secret=" + test_server.SECRET)
+            self.assertEqual(status, 200, answer)
+            self.tell("list %s %s" % (timeline, json.loads(answer)["list_id"]))
+
+    def follow_edit(self, *clips):
+        self.edit(*clips)
+        self.check()
+        names = [clip if isinstance(clip, str) else clip[0] for clip in clips]
+        self.wait_until(lambda: self.js("return data.clips.map(c => c.id)") == names, "The page does not have the new clips")
+
+    def decisions(self):
+        return self.js("return Object.fromEntries(data.clips.filter(decision).map(c => [c.id, decision(c)]))")
+
+    def info(self):
+        return self.js("return $('#info span').textContent")
+
+    def test_edit_keeps_the_clip_and_the_decisions(self):
+        self.show_clip("one", 0)
+        self.js("decide('yes')")
+        self.js("decide('no')")
+        self.wait_for_clip("c")
+        self.follow_edit("a", "new", "b", ("c", {"start": 72}), "d", "last")
+        self.assertEqual(self.look()["clip"], "c")
+        self.assertEqual(self.decisions(), {"a": "yes", "b": "no"})
+        self.assertEqual(self.info(), "4 of 6, 1.0 s")
+        self.assertEqual(self.js("return $('#counts').textContent"), "1 yes, 1 no, 4 undecided")
+        self.assertEqual(self.js("return [...$('#bar').children].map(e => e.className.trim())"), ["yes", "", "no", "now", "", ""])
+
+    def test_clip_that_comes_back_with_an_undo_has_its_decision_again(self):
+        self.show_clip("one", 1)
+        self.js("decide('no')")
+        self.follow_edit("a", "c", "d")
+        self.assertEqual(self.decisions(), {})
+        self.follow_edit("a", "b", "c", "d")
+        self.assertEqual(self.decisions(), {"b": "no"})
+
+    def test_decision_that_is_not_saved_yet_survives_an_edit(self):
+        """The answer about the new list may be older than the decision."""
+        self.show_clip("one", 1)
+        self.js("window.realFetch = fetch; window.fetch = (path, o) => path === '/api/decision' ? new Promise(() => {}) : realFetch(path, o)")
+        self.js("decide('no')")
+        self.follow_edit("a", "b", "c", "d", "new")
+        self.assertEqual(self.decisions(), {"b": "no"})
+
+    def test_next_clip_appears_if_the_current_one_is_removed(self):
+        self.show_clip("one", 1)
+        self.follow_edit("a", "c", "d")
+        self.assertEqual(self.look()["clip"], "c")
+        self.follow_edit("a", "d")
+        self.follow_edit("a", "new")  # The current clip was the last one.
+        self.assertEqual(self.look()["clip"], "new")
+        self.assertEqual(self.info(), "2 of 2, 1.0 s")
+
+    def test_first_of_the_later_clips_that_are_left_appears(self):
+        self.show_clip("one", 0)
+        self.follow_edit("new", "d")
+        self.assertEqual(self.look()["clip"], "d")
+
+    def play_clip_a(self):
+        shutil.copy(self.real_film, self.film)
+        self.show_clip("one", 0)
+        self.wait_until_it_plays()
+        self.js("window.loads = 0; $('#video').addEventListener('loadstart', () => loads++)")
+
+    def test_edit_of_other_clips_does_not_interrupt_the_video(self):
+        self.play_clip_a()
+        self.follow_edit("new", ("a", {"start": 24, "seconds": 2}), "c", ("d", {"source": [0, 5]}))
+        self.js("await new Promise(done => setTimeout(done, 300))")
+        self.assertEqual(self.js("return [loads, $('#video').paused, $('#poster').hidden]"), [0, False, True])
+        self.assertEqual(self.info(), "2 of 4, 2.0 s")
+
+    def frames(self):
+        """The address of the still frames below the clip."""
+        return self.js("return $('#strip .cell').style.backgroundImage")
+
+    def test_trimmed_clip_gets_a_new_preview_and_new_still_frames(self):
+        self.play_clip_a()
+        self.js("decide('yes'); show(0)")
+        self.wait_until_it_plays()
+        self.wait_until(self.frames, "There are no still frames")
+        before, length = self.frames(), self.js("return $('#video').duration")
+        self.follow_edit(("a", {"source": [10, 22]}), "b", "c", "d")
+        self.wait_until(lambda: self.frames() not in ("", before), "The still frames are the old ones")
+        self.wait_until_it_plays()
+        self.assertAlmostEqual(self.js("return $('#video').duration"), length / 2, places=1)
+        self.assertEqual(self.look()["clip"], "a")
+        self.assertEqual(self.decisions(), {"a": "yes"})
+
+    def test_split_clip_keeps_the_decision_on_its_left_part(self):
+        self.show_clip("one", 1)
+        self.js("decide('no'); show(1)")
+        self.follow_edit("a", ("b", {"source": [10, 22]}), ("right", {"source": [22, 34]}), "c", "d")
+        self.assertEqual(self.look()["clip"], "b")
+        self.assertEqual(self.decisions(), {"b": "no"})
+
+    def test_overview_follows_an_edit_and_keeps_its_place(self):
+        names = ["clip%d" % n for n in range(120)]
+        self.edit(*names)
+        self.set_project("one")
+        self.tell("show one")
+        self.wait_for_clip("clip0")
+        self.js("decide('yes'); setView('grid'); $('#grid').scrollTop = 700")
+        self.follow_edit("clip0", *names[2:], "new")
+        self.assertEqual(self.js("return [view, $('#grid').scrollTop, $('#grid').children.length, $('#grid').hidden]"), ["grid", 700, 120, False])
+        self.assertEqual(self.js("return $('#grid').firstChild.className"), "yes")
+        self.js("$('#grid').children[1].click()")
+        self.wait_for_clip("clip2")
+
+    def test_open_question_stays_and_sends_the_list_that_it_was_about(self):
+        self.show_clip("one", 1)
+        self.js("decide('no'); askCreate()")
+        question = self.dialog()
+        self.follow_edit("a", "b", "c")
+        self.assertEqual(self.dialog(), question)
+        self.js("window.realFetch = fetch; window.fetch = (path, o) => {"
+                "if (path === '/api/create') window.sent = JSON.parse(o.body).clips.map(c => c.id); return realFetch(path, o); }")
+        self.js("$('#go').click()")
+        self.wait_until(lambda: (self.dialog() or [""])[1:2] == ["The timeline changed in Resolve, so nothing was created yet. These are the new numbers."],
+                        "The page does not ask again")
+        self.assertEqual(self.js("return sent"), ["a", "b", "c", "d"])
+        self.assertIn("It keeps 2 clips (0 yes, 2 skipped)", self.dialog()[2])
+        self.assertEqual(self.look()["clip"], "c")
+
+    def test_list_that_arrives_during_a_load_a_creation_or_a_message_is_dropped(self):
+        interruptions = {
+            "load": ("load(data.timeline, undefined, 'b')", "b"),
+            "creation": ("busy = true", "b"),
+            "message": ("cover()", None),
+        }
+        for what, (interruption, clip) in interruptions.items():
+            with self.subTest(what):
+                self.edit(*"abcd")
+                self.js("busy = false")
+                self.tell("cover")
+                self.show_clip("one", 1)
+                (self.folder / "reading").unlink(missing_ok=True)
+                self.edit("a", "c", "d")
+                (self.folder / "hold").touch()
+                self.check()
+                self.wait_until((self.folder / "reading").exists, "The new list is not being read")
+                self.edit(*"abcd")
+                self.js("window.done = false; const wait = () => updating ? setTimeout(wait, 10) : done = true; " + interruption + "; wait()")
+                (self.folder / "hold").unlink()
+                self.wait_until(lambda: self.js("return done"), "The new list did not arrive")
+                self.wait_until(lambda: self.look()["clip"] == clip, "The page shows another clip")
+                self.assertEqual(self.js("return data.clips.length"), 4)
+
+    def test_timeline_that_loses_all_clips_and_gets_new_ones(self):
+        self.show_clip("one", 1)
+        self.follow_edit()
+        self.wait_until(lambda: (self.look()["message"] or "").startswith("There are no clips"), "The page does not say that there are no clips")
+        self.follow_edit("x", "y")
+        self.wait_for_clip("x")
+
+    def test_check_asks_about_a_timeline_only_while_its_clips_are_shown(self):
+        self.assertIsNone(self.tell("timeline"))
+        self.show_clip("one", 0)
+        self.assertEqual(self.tell("timeline"), "timeline-of-one")
+        self.tell("cover")
+        self.assertIsNone(self.tell("timeline"))
 
     def note(self):
         """The line on the clip, and its button if there is one."""

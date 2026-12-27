@@ -30,6 +30,17 @@ The page opens at http://localhost:8765 with the timeline you have open. You can
 
 The app and the terminal script can run at once. They do not share decisions. The app makes a secret at each start, and its server refuses every request without it. The terminal script has no secret, so any program on this Mac can use its server while it runs.
 
+## Edits in Resolve
+
+You can edit the timeline in Resolve while the app is open. Within a few seconds the app shows the new list of clips. You stay on the same clip, and the video goes on.
+
+- New clips have no answer. All others keep theirs, also when you move or trim them.
+- A trimmed clip gets a new preview and new still frames.
+- After a split, the left part keeps the answer and the right part has none.
+- If you delete the clip on screen, the next one appears. If you undo that, it comes back with its answer.
+
+The terminal script does not follow edits. Reload its page after one.
+
 ## Older versions
 
 If the timeline has a newer version, Rejectotron 3000 warns you when you open it and offers to open the newest one. A yellow bar stays at the top while you work on the older version. It goes by the names: "Cut v2" is newer than "Cut v1", and "Cut v1" is newer than "Cut".
@@ -82,11 +93,11 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. It prints the output of each part that failed, and it fails if it ran fewer or more cases than the files have. You can also run each file alone.
 
-`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
+`python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that nothing waits while that is read. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift` and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again, and that it follows edits of the timeline. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. You see no window, and it does not need Resolve.
 
 ### After a Resolve update
 
@@ -108,7 +119,7 @@ It switches projects only when that is safe. It stops without changing anything 
 
 If the open project is empty and was never saved, Resolve does not keep it. The script then opens a new empty one with the same name.
 
-`--only TEXT` runs the checks with that text in their title. `--clips 500` without `--hold` only measures a clean timeline from 500 clips.
+`--only TEXT` runs the checks with that text in their title. `--clips 500` without `--hold` only measures a timeline of 500 clips: the check that runs every 2 seconds, the update after an edit, how long still frames wait meanwhile, and a clean timeline.
 
 ### Try the app by hand
 
