@@ -59,9 +59,22 @@ def use_key(folder, key):
     shutil.copy(str(key) + ".pub", folder / PUBLIC_KEY_FILE)
 
 
+def detach_images(folder):
+    """The images in this folder that were still attached, with or without a volume. A folder can be deleted and its image stay."""
+    done = subprocess.run(["hdiutil", "info", "-plist"], stdout=subprocess.PIPE, check=True)
+    images = [image for image in plistlib.loads(done.stdout)["images"] if Path(folder).resolve() in Path(image["image-path"]).resolve().parents]
+    for image in images:
+        subprocess.run(["hdiutil", "detach", image["system-entities"][0]["dev-entry"]], stdout=subprocess.DEVNULL, check=True)
+    return [image["image-path"] for image in images]
+
+
 def build(folder, *options, **settings):
-    return subprocess.run([folder / "mac" / "build.sh", *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    done = subprocess.run([folder / "mac" / "build.sh", *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           universal_newlines=True, **settings)
+    attached = detach_images(folder)
+    if attached:
+        raise AssertionError("The build left these disk images attached: {}".format(attached))
+    return done
 
 
 class DiskImageTest(unittest.TestCase):

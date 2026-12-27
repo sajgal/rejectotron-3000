@@ -11,7 +11,8 @@
 #                            and the public key in FILE.pub
 #   --version NUMBER         a test build with another version than the one in mac/Info.plist
 #
-# It needs the Command Line Tools, and rsvg-convert to draw the icon: brew install librsvg
+# It needs the Command Line Tools, a macOS with "diskutil image create from", and rsvg-convert to draw the icon:
+# brew install librsvg
 set -euo pipefail
 
 stop() {
@@ -115,8 +116,10 @@ echo "Built $app"
 mkdir "$work/image"
 ditto "$app" "$work/image/Rejectotron 3000.app"
 ln -s /Applications "$work/image/Applications"
-# Not -quiet, because that hides the reason of a failure too.
-hdiutil create -volname "Rejectotron 3000" -srcfolder "$work/image" -format UDZO "$image" >/dev/null
+# Not hdiutil create. While other builds run, it often leaves the new image attached, without a volume and without an error.
+# It writes its progress and the reason of a failure to the same place, so both appear only after a failure.
+diskutil image create from --format UDZO --volumeName "Rejectotron 3000" "$work/image" "$image" >"$work/image.log" 2>&1 ||
+  stop "The disk image could not be made. $(cat "$work/image.log")"
 echo "Built $image"
 
 if [ -z "$update_address" ]; then exit; fi

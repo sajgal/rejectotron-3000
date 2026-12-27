@@ -6,7 +6,7 @@ It runs as a Mac app or from the terminal. Both need Resolve Studio with Prefere
 
 ## Mac app
 
-The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
+The app needs macOS 15 or later on a Mac with Apple silicon. To build it you need the Command Line Tools, a macOS with `diskutil image create from`, and `rsvg-convert`, which draws the icon. If `rsvg-convert` is missing, the build stops and says so. `brew install librsvg` installs it. The finished app does not need it. The first build also downloads [Sparkle](https://sparkle-project.org), which updates the app, and checks its checksum. Later builds need no internet.
 
 ```bash
 mac/build.sh
@@ -171,7 +171,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
 
-`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
+`python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It checks that no build leaves a disk image attached. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the icon sizes, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key or with a wrong archive of Sparkle stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
 
 `python3 test_update.py` builds two test versions and lets Sparkle update the first one from an address on this Mac. It checks that the update installs with a valid signature, and that three updates with a wrong signature are refused. You see no window. It does not start the app and does not need Resolve.
 
