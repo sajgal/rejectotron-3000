@@ -119,7 +119,8 @@ import WebKit
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let name = body["event"] as? String,
               let event = Event(rawValue: name) else { return }
-        testLog("page: " + ([name] + ["project", "timeline", "clip", "page"].compactMap { body[$0] as? String }).joined(separator: " "))
+        testLog("page: " + ([name] + ["project", "timeline", "clip", "page"].compactMap { body[$0] as? String }
+            + ["yes", "no"].compactMap { key in (body[key] as? Int).map { "\($0) \(key)" } }).joined(separator: " "))
         switch event {
         case .started:
             // Also after WebKit has loaded the page again. Nothing that ran in the old one ends any more.

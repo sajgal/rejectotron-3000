@@ -198,7 +198,7 @@ function refresh() {
     $('#' + v).classList.toggle('on', decision(clip) === v);
     $('#' + v).setAttribute('aria-pressed', decision(clip) === v);
   }
-  tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null });
+  tellApp('place', { project: data.project_id, timeline: data.timeline, clip: clip?.id ?? null, yes, no });
 }
 
 function note(text, button, onClick) {

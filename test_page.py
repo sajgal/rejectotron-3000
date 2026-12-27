@@ -291,6 +291,14 @@ class PageTest(test_server.ServerTest):
         self.assertEqual(self.js("return $('#counts').textContent"), "1 yes, 1 no, 4 undecided")
         self.assertEqual(self.js("return [...$('#bar').children].map(e => e.className.trim())"), ["yes", "", "no", "now", "", ""])
 
+    def test_log_has_the_numbers_of_the_answers(self):
+        self.show_clip("one", 0)
+        self.js("decide('yes')")
+        self.js("decide('no')")
+        self.wait_for_clip("c")
+        log = lambda: (self.folder / "log").read_text().splitlines()
+        self.wait_until(lambda: log()[-1].endswith("page: place one timeline-of-one c 1 yes 1 no"), "The log does not have them")
+
     def test_clip_that_comes_back_with_an_undo_has_its_decision_again(self):
         self.show_clip("one", 1)
         self.js("decide('no')")
