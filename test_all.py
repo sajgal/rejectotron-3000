@@ -19,6 +19,8 @@ LEFT_OUT = {"test_all.py", "test_resolve.py"}
 PARTS_PER_FILE = 3  # Each part compiles the Swift programs of its cases again, so more parts save little.
 AT_ONCE = max(1, (os.cpu_count() or 1) * 3 // 4)  # Leaves a quarter of the processor cores free.
 LONGEST_PART = 300  # Seconds
+# Cases that wait for many seconds. Each gets a part of its own, because the part that it shares would end last.
+OWN_PART = {"test_page.PageTest.test_quit_during_a_creation_waits_until_the_timeline_is_finished"}
 
 
 def case_ids(suite):
@@ -39,6 +41,18 @@ def find_cases():
     return found
 
 
+def split(found):
+    """The parts to run. Each is a list of IDs."""
+    missing = OWN_PART.difference(*found.values())
+    if missing:
+        sys.exit("OWN_PART in test_all.py names cases that do not exist: %s" % ", ".join(sorted(missing)))
+    parts = [[case] for case in sorted(OWN_PART)]
+    for cases in found.values():
+        rest = [case for case in cases if case not in OWN_PART]
+        parts += [rest[n::PARTS_PER_FILE] for n in range(PARTS_PER_FILE)]
+    return [part for part in parts if part]
+
+
 def run(part):
     """How many cases ran, whether all of them passed, and the output."""
     command = [sys.executable, "-m", "unittest", *part]
@@ -54,8 +68,7 @@ def run(part):
 def main():
     started = time.monotonic()
     found = find_cases()
-    parts = [cases[n::PARTS_PER_FILE] for cases in found.values() for n in range(PARTS_PER_FILE)]
-    parts = [part for part in parts if part]
+    parts = split(found)
     with ThreadPoolExecutor(AT_ONCE) as pool:
         results = list(pool.map(run, parts))
 
