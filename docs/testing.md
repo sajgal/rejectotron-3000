@@ -70,6 +70,8 @@ It opens the test project with two timelines of generated clips, "Rejectotron ch
 
 `--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
 
+To leave an unfinished timeline behind, quit Resolve once it shows a name with "(unfinished)". Or end the Python process of the app once `unfinished timelines.json` in the data folder of the test build has an ID. With 500 clips that was 4.6 seconds after the start.
+
 After you quit Resolve and open it again, this opens the test project, while `--hold` still waits in its own terminal. It does not switch away from a project that is not safe to leave:
 
 ```bash
@@ -93,6 +95,8 @@ A test build writes a log to standard error: each new state of Resolve, each eve
 ```bash
 open --stderr /tmp/rejectotron.log "build/test/Rejectotron 3000.app"
 ```
+
+To see what the public app did, look at the times and the number of decisions in the files in `~/Library/Application Support/io.github.sajgal.rejectotron3000/`. Do this before you write down a trial as passed.
 
 To see the screen for a missing function, copy the built app, add a name that does not exist to `REQUIRED_FUNCTIONS` in `Contents/Resources/app/resolve_ops.py` of the copy, and sign the copy again with `codesign --force --sign - --entitlements mac/entitlements.plist --options runtime`. "Check for Updates" is gray in a test build without an update address.
 
