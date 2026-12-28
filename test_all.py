@@ -18,10 +18,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LEFT_OUT = {"test_all.py", "test_resolve.py"}
 PARTS_PER_FILE = 3  # Each part compiles the Swift programs of its cases again, so more parts save little.
+ONE_PART = {"test_build.py"}  # Each part would build the public app again.
 AT_ONCE = max(1, (os.cpu_count() or 1) * 3 // 4)  # Leaves a quarter of the processor cores free.
 LONGEST_PART = 300  # Seconds
-# Cases that wait for many seconds. Each gets a part of its own, because the part that it shares would end last.
-OWN_PART = {"test_page.PageTest.test_quit_during_a_creation_waits_until_the_timeline_is_finished"}
+# Cases that take many seconds. Each gets a part of its own, and these parts start first, so none of them ends last.
+OWN_PART = {
+    "test_page.PageTest.test_quit_during_a_creation_waits_until_the_timeline_is_finished",
+    "test_update.UpdateTest.test_the_app_installs_the_next_version_and_refuses_a_wrong_signature",
+}
 
 
 def case_ids(suite):
@@ -48,9 +52,10 @@ def split(found):
     if missing:
         sys.exit("OWN_PART in test_all.py names cases that do not exist: %s" % ", ".join(sorted(missing)))
     parts = [[case] for case in sorted(OWN_PART)]
-    for cases in found.values():
+    for name, cases in found.items():
         rest = [case for case in cases if case not in OWN_PART]
-        parts += [rest[n::PARTS_PER_FILE] for n in range(PARTS_PER_FILE)]
+        count = 1 if name in ONE_PART else PARTS_PER_FILE
+        parts += [rest[n::count] for n in range(count)]
     return [part for part in parts if part]
 
 
