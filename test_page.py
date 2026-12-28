@@ -1073,6 +1073,8 @@ class PageTest(test_server.ServerTest):
         self.show_clip("one", 0)
         self.assertEqual(self.js("return [...$('#controls').querySelectorAll('.big')].map(b => [b.firstChild.data, b.querySelector('kbd').textContent])"),
                          [["Reject", "Q"], ["Pick", "W"]])
+        left, right = self.js("return [...$('#controls').querySelectorAll('.big')].map(b => b.getBoundingClientRect().left)")
+        self.assertLess(left, right)
         self.js("$('#controls').querySelectorAll('.big')[0].click()")
         self.js("$('#controls').querySelectorAll('.big')[1].click()")
         self.assertEqual(self.decisions(), {"a": "no", "b": "yes"})

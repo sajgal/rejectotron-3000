@@ -475,9 +475,9 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
         before = fingerprints(project, original)
         kept = [clip_id for clip_id in before if clip_id not in rejected_ids]
         if len(kept) == len(before):
-            raise ResolveError("No clip on this timeline is marked no, so there is nothing to leave out.")
+            raise ResolveError("No clip on this timeline is rejected, so there is nothing to leave out.")
         if not kept:
-            raise ResolveError("Every clip is marked no, so the new timeline would be empty.")
+            raise ResolveError("Every clip is rejected, so the new timeline would be empty.")
 
         final_name = next_version_name(project, original.GetName())
         clean = original.DuplicateTimeline(unfinished_name(project, final_name))

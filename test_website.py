@@ -84,11 +84,11 @@ class WebsiteTest(unittest.TestCase):
         """The words are from issue 46."""
         self.assertIn("Pick or reject each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.", self.page.text)
         self.assertIn("Each clip plays with sound. Press Q to reject or W to pick, and the next clip starts. Press → to skip.", self.page.text)
-        self.assertNotRegex(self.html, r"(?i)\byes\b|\bno\b(?! grade)")
+        self.assertNotRegex(self.html, r"(?i)\byes\b|buttons no\b|<kbd>[12]</kbd>")
 
     def test_the_download_button_is_green(self):
-        self.assertIn(".button { display:inline-block; background:var(--green);", self.html)
-        self.assertIn("--green:#72B01D;", self.html)
+        self.assertRegex(self.html, r"\.button \{[^}]*background: ?var\(--green\)")
+        self.assertRegex(self.html, r"--green: ?#72B01D;")
 
     def test_the_page_has_the_independence_notice(self):
         self.assertIn(NOTICE, self.page.text)

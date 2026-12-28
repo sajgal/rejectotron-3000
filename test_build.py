@@ -84,9 +84,9 @@ def pixels(picture, size, *places):
     subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], stdout=subprocess.DEVNULL, check=True)
     content = bitmap.read_bytes()
     start, height, bits = struct.unpack_from("<I", content, 10)[0], struct.unpack_from("<i", content, 22)[0], struct.unpack_from("<H", content, 28)[0]
-    width = (size * bits // 8 + 3) // 4 * 4  # Of one row, in bytes. The rows start at the bottom if the height is positive.
-    first = lambda x, y: start + (y if height < 0 else size - 1 - y) * width + x * bits // 8
-    return [tuple(reversed(content[first(x, y):first(x, y) + 3])) for x, y in places]
+    width = (size * bits // 8 + 3) // 4 * 4  # The length of one row in bytes. The rows start at the bottom if the height is positive.
+    offset = lambda x, y: start + (y if height < 0 else size - 1 - y) * width + x * bits // 8
+    return [tuple(reversed(content[offset(x, y):offset(x, y) + 3])) for x, y in places]
 
 
 class DiskImageTest(unittest.TestCase):

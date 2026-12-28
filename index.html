@@ -147,8 +147,8 @@ async function api(path, body) {
 
 // A trimmed clip keeps its ID but needs another preview and other still frames. clip_key in select_tool.py makes the same key.
 const keyOf = clip => `${clip.id}:${clip.source.join('-')}`;
-const decision = clip => data.decisions[clip.id]; // As the files have it: "yes" is picked, "no" is rejected.
-const words = { yes: 'picked', no: 'rejected' };
+const decision = clip => data.decisions[clip.id]; // The files have "yes" for a picked clip and "no" for a rejected one.
+const decisionWords = { yes: 'picked', no: 'rejected' };
 const count = value => data.clips.filter(c => decision(c) === value).length;
 const duration = s => s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s';
 
@@ -416,7 +416,7 @@ function makeTile(clip) {
   button.onclick = () => { now = data.clips.findIndex(c => c.id === clip.id); setView('review'); };
   button.dataset.key = keyOf(clip);
   cell.className = 'cell'; cell.clip = clip;
-  for (const text of [clip.name, words[decision(clip)] || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
+  for (const text of [clip.name, decisionWords[decision(clip)] || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
   button.append(cell, p);
   seen.observe(cell);
   return button;

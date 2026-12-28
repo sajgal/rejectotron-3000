@@ -22,6 +22,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import resolve_ops
 from test_resolve import write_film
@@ -1343,6 +1344,19 @@ class RequiredFunctionsTest(unittest.TestCase):
                     if not (isinstance(node.value, ast.Name) and node.value.id in imported):
                         used.add(node.attr)
         self.assertEqual({name for names in resolve_ops.REQUIRED_FUNCTIONS.values() for name in names}, used)
+
+
+class NothingToCreateTest(unittest.TestCase):
+    def test_reason_uses_the_words_of_the_page(self):
+        reasons = {
+            "": "No clip on this timeline is rejected, so there is nothing to leave out.",
+            "ab": "Every clip is rejected, so the new timeline would be empty.",
+        }
+        for rejected, reason in reasons.items():
+            with self.subTest(rejected), mock.patch("resolve_ops.fingerprints", return_value={"a": 1, "b": 2}):
+                with self.assertRaises(resolve_ops.ResolveError) as raised:
+                    resolve_ops.create_clean_timeline(mock.Mock(), mock.Mock(), set(rejected), mock.Mock(), mock.Mock())
+                self.assertEqual(str(raised.exception), reason)
 
 
 class TerminalTest(ServerTest):
