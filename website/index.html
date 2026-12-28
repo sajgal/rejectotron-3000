@@ -36,7 +36,7 @@ footer { border-top:1px solid var(--line); margin-top:72px; padding-top:24px; pa
 <ol><li>Open your timeline in Resolve, then open Rejectotron 3000. Your clips appear by themselves.</li>
 <li>Each clip plays with sound. Press <kbd>1</kbd> for no or <kbd>2</kbd> for yes, and the next clip starts. Press <kbd>→</kbd> to skip.</li>
 <li>Click "Create clean timeline". You get a copy of your timeline without the rejected clips and without gaps.</li></ol>
-<p>Your original timeline never changes. The clips you keep have the same grades, effects, speed and sound as before. The app checks this, and deletes the new timeline if anything differs.</p>
+<p>Your original timeline never changes. The clips you keep have the same grades, effects, speed and sound as before. To check this, the app compares each clip with the original: its length, speed and sound settings, and the LUTs, node names and CDL values of its grade. For Fusion effects it compares only how many there are. If anything differs, it deletes the new timeline.</p>
 
 <h2 id="install">Install</h2>
 <ol><li>Open the downloaded file and drag Rejectotron 3000 to Applications.</li>
@@ -48,14 +48,14 @@ footer { border-top:1px solid var(--line); margin-top:72px; padding-top:24px; pa
 <div class="shot low">Picture of the Open Anyway button in System Settings</div>
 <p>macOS blocks the app because it is not notarized by Apple, which needs a paid developer account. You do this once. Updates install inside the app and are not blocked. The <a href="https://github.com/sajgal/rejectotron-3000">source code</a> is public.</p>
 <h3>Let Resolve accept the app</h3>
-<p>In Resolve, open Preferences &gt; System &gt; General and set "External scripting using" to Local.</p>
+<p>In Resolve, open Preferences &gt; System &gt; General and set "External scripting using" to Local, then click Save.</p>
 <h3>Let the app read your footage</h3>
 <p>macOS asks for access when your footage is on an external drive. Click Allow. macOS asks again after every update.</p>
 <h3>Blackmagic RAW</h3>
 <p>These clips play after you install Blackmagic RAW Player and turn on its extensions in System Settings. The app shows you how when it finds such a clip.</p>
 
 <h2>Good to know</h2>
-<ul><li>Only clips on the first video track are judged.</li>
+<ul><li>Only clips on the first video track are judged. Clips on other video tracks are left out of the new timeline.</li>
 <li>Music, voice-over, titles, transitions and timeline markers are left out of the new timeline.</li>
 <li>Gaps you left on purpose are closed too.</li>
 <li>The playing clip has no grade. The six still frames below it do.</li>

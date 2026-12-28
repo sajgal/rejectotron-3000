@@ -185,7 +185,7 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 ## Limits
 
-- Only clips on the first video track are judged.
+- Only clips on the first video track are judged. Clips on other video tracks are left out of the new timeline.
 - Music, voice-over, titles, transitions and timeline markers are left out of the new timeline, because they would no longer line up.
 - Gaps you left on purpose are closed too.
 - The moving preview is made from the original file and has no grade. The frame strip comes from Resolve and has the grade.
