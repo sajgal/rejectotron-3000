@@ -930,7 +930,15 @@ class PageTest(test_server.ServerTest):
         self.tell("reload")
         (self.folder / "hold").unlink()
         self.return_to_clip("c")
-        self.assertEqual(self.read_log().count("page: started"), 3)  # The first Python, the app's one and the reload.
+
+        # The reload can cut off a request, and the app then loads the page once more. That can happen a few times, but it has to end.
+        def has_settled():
+            loads = self.read_log().count("page: started")
+            time.sleep(0.5)
+            self.app_check()
+            return self.look()["clip"] == "c" and self.read_log().count("page: started") == loads
+
+        self.wait_until(has_settled, "The page does not stop loading")
 
     def test_app_stays_open_if_the_timeline_changed_and_the_page_asks_again(self):
         self.quit_during_creation("hold", "a", "b", "c")
