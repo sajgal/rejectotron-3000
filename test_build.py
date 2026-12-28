@@ -60,6 +60,15 @@ def use_key(folder, key):
     shutil.copy(str(key) + ".pub", folder / PUBLIC_KEY_FILE)
 
 
+def commit(folder):
+    """A release build needs its files in a commit. Returns the ID of the commit."""
+    git = ["git", "-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run([*git, "init", "--quiet"], check=True)
+    subprocess.run([*git, "add", "mac", "select_tool.py", "resolve_ops.py", "index.html", "LICENSE"], check=True)
+    subprocess.run([*git, "commit", "--quiet", "--message", "Test"], check=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout.strip()
+
+
 def detach_images(folder):
     """The images in this folder that were still attached, with or without a volume. A folder can be deleted and its image stay."""
     done = subprocess.run(["hdiutil", "info", "-plist"], stdout=subprocess.PIPE, check=True)
@@ -100,6 +109,7 @@ class DiskImageTest(unittest.TestCase):
         copy_code(folder)
         cls.key = make_key(folder / "key")
         use_key(folder, cls.key)
+        cls.commit = commit(folder)
         done = build(folder, "--release", "--key", cls.key)
         if done.returncode:
             raise AssertionError(done.stdout)
@@ -123,6 +133,9 @@ class DiskImageTest(unittest.TestCase):
     def test_the_app_has_the_public_identifier_and_version(self):
         self.assertEqual("io.github.sajgal.rejectotron3000", self.info["CFBundleIdentifier"])
         self.assertEqual("0.9", self.info["CFBundleShortVersionString"])
+
+    def test_the_app_names_the_commit_it_was_built_from(self):
+        self.assertEqual(self.commit, self.info["SourceCommit"])
 
     def test_the_signature_of_the_copied_app_is_valid(self):
         subprocess.run(["codesign", "--verify", "--strict", "--deep", self.app], check=True)
@@ -210,6 +223,19 @@ class StoppedBuildTest(unittest.TestCase):
         (self.folder / PUBLIC_KEY_FILE).write_text("not a key\n")
         self.assert_stops("There is no public key in mac/update-public-key.txt.", "--release")
 
+    def test_a_release_needs_its_files_in_a_commit(self):
+        key = make_key(self.folder / "key")
+        use_key(self.folder, key)
+        self.assert_stops("is not in a git repository", "--release", "--key", key)
+        commit(self.folder)
+        changed, new = self.folder / "index.html", self.folder / "mac" / "app" / "New.swift"
+        content = changed.read_text()
+        changed.write_text(content + "<!-- new -->")
+        self.assert_stops("index.html", "--release", "--key", key)
+        changed.write_text(content)
+        new.touch()
+        self.assertIn("not committed", self.assert_stops("New.swift", "--release", "--key", key))
+
     def test_sparkle_cannot_be_downloaded_without_the_internet(self):
         shutil.rmtree(self.folder / "build" / "sparkle")
         self.assert_stops("The build needs the internet once", env=OFFLINE)
@@ -229,6 +255,7 @@ class StoppedBuildTest(unittest.TestCase):
     def test_a_private_key_that_does_not_fit_stays_out_of_the_output(self):
         use_key(self.folder, make_key(self.folder / "key"))
         other = make_key(self.folder / "other")
+        commit(self.folder)
         damaged = self.folder / "damaged"
         damaged.write_text(other.read_text()[:-4] + "!")
         for key, text in ((other, "does not belong to the public key"), (damaged, "could not use the private key")):
@@ -247,6 +274,7 @@ class TestBuildTest(unittest.TestCase):
             info = plistlib.loads((folder / "build" / "test" / "Rejectotron 3000.app" / "Contents" / "Info.plist").read_bytes())
             self.assertEqual("local.rejectotron.dev", info["CFBundleIdentifier"])
             self.assertNotIn("SUFeedURL", info)
+            self.assertNotIn("SourceCommit", info)
             self.assertFalse((folder / "build" / "test" / "appcast.xml").exists())
 
 

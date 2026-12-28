@@ -3,7 +3,8 @@
 # nothing.
 #
 #   mac/build.sh             a test build in build/test, with its own data folders. It never looks for updates
-#   mac/build.sh --release   the public app in build/release. It needs the public key in mac/update-public-key.txt
+#   mac/build.sh --release   the public app in build/release. It needs the public key in mac/update-public-key.txt,
+#                            and the files of the app must be committed
 #
 # Options:
 #   --key FILE               sign the update with the private key in this file. Without it, a release uses the Keychain
@@ -61,6 +62,14 @@ if [ -n "$update_address" ]; then
   [[ "$public_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || stop "There is no public key in $public_key_file. The app needs it to check updates. \"Updates\" in README.md says how to make one."
 fi
 
+if [ $kind = release ]; then
+  # The app names the commit it was built from, so everybody can find its code.
+  commit=$(git rev-parse --verify --quiet HEAD) || stop "Nothing was built. The code is not in a git repository with a commit, and a release names its commit."
+  changes=$(git status --porcelain --untracked-files=all -- mac select_tool.py resolve_ops.py index.html LICENSE)
+  [ -z "$changes" ] || stop "Nothing was built. These files of the app are not committed:
+$changes"
+fi
+
 if ! command -v rsvg-convert >/dev/null; then
   stop "rsvg-convert is missing. The build draws the icon with it. To install it: brew install librsvg"
 fi
@@ -102,6 +111,7 @@ if [ -n "$update_address" ]; then
   plutil -insert SUFeedURL -string "$update_address/appcast.xml" "$contents/Info.plist"
   plutil -insert SUPublicEDKey -string "$public_key" "$contents/Info.plist"
 fi
+if [ $kind = release ]; then plutil -insert SourceCommit -string "$commit" "$contents/Info.plist"; fi
 cp mac/__main__.py select_tool.py resolve_ops.py index.html "$contents/Resources/app/"
 # ditto keeps the links in the framework, and with them its signature.
 ditto "$work/sparkle/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
