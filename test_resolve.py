@@ -102,6 +102,26 @@ def functions_exist(bench):
     expect("Kinds of objects that were checked", sorted(bench.checked), sorted(ops.REQUIRED_FUNCTIONS))
 
 
+@check("The app's own check finds every function, and a deleted timeline lacks none")
+def app_finds_every_function(bench):
+    timeline = bench.example()
+    before, ops.function_check = ops.function_check, ops.FunctionCheck()
+    try:
+        started = time.monotonic()
+        state = ops.connection_state()
+        bench.say("The app's first check of the functions took %.0f milliseconds." % ((time.monotonic() - started) * 1000))
+        expect("Answer to the app", state, {"state": "ready", "project": bench.project.GetUniqueId()})
+        expect("Kinds that have every function", sorted(ops.function_check.complete), sorted(ops.REQUIRED_FUNCTIONS))
+    finally:
+        ops.function_check = before
+    if not bench.project.GetMediaPool().DeleteTimelines([timeline]):
+        raise Stop("Resolve could not delete a test timeline.")
+    try:
+        ops.FunctionCheck().require_on_timeline(timeline)  # The app may still have the old object.
+    except ops.FunctionMissing as error:
+        raise AssertionError("The app would take a deleted timeline for another version of Resolve. %s" % error)
+
+
 @check("Reads the clips of a timeline")
 def reads_clips(bench):
     timeline = bench.example()
