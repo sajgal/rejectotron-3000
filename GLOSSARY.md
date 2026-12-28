@@ -13,20 +13,20 @@ The timeline whose **Clips** are being judged. Rejectotron 3000 never changes it
 _Avoid_: Source timeline, master
 
 **Clean timeline**:
-A new, numbered version of the **Original timeline** that holds its **Selected** and **Skipped** clips without gaps.
+A new, numbered version of the **Original timeline** that holds its **Picked** and **Skipped** clips without gaps.
 _Avoid_: Selects timeline, copy, export
 
 **Decision**:
-The yes or no given to one **Clip**. Texts for users may call it an answer.
+The pick or reject given to one **Clip**. Texts for users may call it an answer.
 _Avoid_: Rating, vote
 
-**Selected**:
-A **Clip** whose **Decision** is yes.
-_Avoid_: Picked, approved
+**Picked**:
+A **Clip** whose **Decision** is pick.
+_Avoid_: Selected, approved, yes
 
 **Rejected**:
-A **Clip** whose **Decision** is no. Only these are left out of the **Clean timeline**.
-_Avoid_: Deleted, removed
+A **Clip** whose **Decision** is reject. Only these are left out of the **Clean timeline**.
+_Avoid_: Deleted, removed, no
 
 **Skipped**:
 A **Clip** without a **Decision**, whether it was passed over or not reached yet.
