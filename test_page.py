@@ -350,13 +350,24 @@ class PageTest(test_server.ServerTest):
         self.tell("show one")
         self.wait_for_clip("c")
 
+    def show_until(self, happened, message):
+        """Ask the app to show the clips until this is true, as its check does every 2 seconds.
+
+        A reload can cut off a request of the page. The app then loads the page once more, and that one was never asked.
+        """
+
+        def is_shown():
+            self.tell("show one")
+            return happened()
+
+        self.wait_until(is_shown, message)
+
     def test_page_that_loads_again_returns_to_its_clip(self):
         self.show_clip("one", 2)
         for way in ("crash", "reload"):
             with self.subTest(way):
                 self.tell(way)
-                self.tell("show one")
-                self.wait_for_clip("c")
+                self.show_until(lambda: self.look()["clip"] == "c", "The page does not show clip c")
 
     def test_creation_does_not_go_on_for_ever_after_the_page_loads_again(self):
         self.show_clip("one", 0)
@@ -944,9 +955,7 @@ class PageTest(test_server.ServerTest):
         (self.folder / "slow").unlink()
         self.wait_until(self.dialog, "There is no error")
         self.tell("reload")
-        self.tell("show one")
-        self.wait_until(self.dialog, "The page says nothing")
-        self.assertEqual(self.dialog(), self.FAILED)
+        self.show_until(lambda: self.dialog() == self.FAILED, "The page does not say that the timeline was not created")
 
     def test_message_that_the_user_closes_during_a_read_does_not_come_back(self):
         self.show_clip("one", 1)
