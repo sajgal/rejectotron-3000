@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#1c1c1e"/></linearGradient>
-<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath></defs>
-<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
-<g clip-path="url(#tile)"><rect x="352" y="262" width="320" height="250" rx="40" fill="#111112"/><rect x="20" y="262" width="300" height="250" rx="40" fill="#72B01D"/><rect x="704" y="262" width="300" height="250" rx="40" fill="#72B01D"/>
-<g transform="rotate(14 512 690)"><rect x="342" y="560" width="340" height="260" rx="40" fill="#C73E1D"/><path d="M450 628L574 752M574 628L450 752" stroke="#161616" stroke-width="50" stroke-linecap="round" fill="none"/></g><rect x="107" y="107" width="810" height="810" rx="180" fill="none" stroke="#58585c" stroke-width="14"/></g></svg>
+<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#1c1c1e"/></linearGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+<rect x="166" y="378" width="336" height="336" rx="67" fill="#8F2C15"/><rect x="166" y="316" width="336" height="336" rx="67" fill="#C73E1D"/><rect x="196" y="336" width="276" height="269" rx="54" fill="#DC5A38"/>
+<rect x="522" y="378" width="336" height="336" rx="67" fill="#4F7B14"/><rect x="522" y="316" width="336" height="336" rx="67" fill="#72B01D"/><rect x="552" y="336" width="276" height="269" rx="54" fill="#8CCB35"/>
+<path d="M267 417 401 551M401 417 267 551M606 491 666 551 777 417" fill="none" stroke="#fff" stroke-width="57" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="107" y="107" width="810" height="810" rx="180" fill="none" stroke="#58585c" stroke-width="14"/></svg>

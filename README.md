@@ -34,7 +34,7 @@ mac/build.sh
 
 This makes a test build in `build/test`. It has its own bundle identifier, `local.rejectotron.dev`, so it never touches the decisions of the public app. `mac/build.sh --release` makes the public app in `build/release`. It needs the key from "Updates" below. Both folders also get the disk image `Rejectotron-3000.dmg`, with the app and a shortcut to Applications. The build uploads nothing.
 
-The icon is `mac/icon.svg`. The 16 pixel size has its own drawing, `mac/icon-16.svg`, because the X is not readable when the large one is made that small.
+The icon is `mac/icon.svg`. The 16 pixel size has its own drawing, `mac/icon-16.svg`, because the X and the check mark are not readable when the large one is made that small.
 
 Open the app and Resolve in any order. If the app cannot show clips, the window says why and what to do. It checks every 2 seconds and goes on by itself once a timeline is open. After Resolve quits and comes back, the app returns to the same timeline and clip. Decisions are in `~/Library/Application Support/<bundle identifier>/` and previews in `~/Library/Caches/<bundle identifier>/previews/`. File > Delete Previews deletes the previews and keeps the decisions.
 

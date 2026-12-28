@@ -111,7 +111,7 @@ swiftc -O -swift-version 6 -target arm64-apple-macos15.0 $flags -F "$contents/Fr
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks mac/app/*.swift -o "$contents/MacOS/Rejectotron 3000"
 swiftc -O -swift-version 6 -target arm64-apple-macos15.0 mac/preview/main.swift -o "$contents/Helpers/make-preview"
 
-# At 16 pixels the X of the icon is not readable, so that size has its own drawing.
+# At 16 pixels the X and the check mark of the icon are not readable, so that size has its own drawing.
 mkdir "$work/icon.iconset"
 for size in 16 32 128 256 512; do
   for scale in 1 2; do

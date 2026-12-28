@@ -169,9 +169,9 @@ class DiskImageTest(unittest.TestCase):
         subprocess.run(["iconutil", "-c", "iconset", self.app / "Contents" / "Resources" / self.info["CFBundleIconFile"], "-o", icons], check=True)
         sizes = {"icon_%dx%d%s.png" % (size, size, scale) for size in (16, 32, 128, 256, 512) for scale in ("", "@2x")}
         self.assertEqual(sizes, {path.name for path in icons.iterdir()})
-        # The colours are from issue 46. The first place is on the green clip at the left, the second on the red one below the gap.
+        # The colours are from issue 46. The first place is on the green key, the second on the red one, both beside the white mark.
         # At 16 pixels the icon has its own drawing.
-        for name, size, green, red in (("icon_16x16.png", 16, (2, 4), (5, 11)), ("icon_128x128.png", 128, (25, 47), (64, 74))):
+        for name, size, green, red in (("icon_16x16.png", 16, (13, 9), (2, 5)), ("icon_128x128.png", 128, (105, 60), (22, 60))):
             with self.subTest(name):
                 self.assertEqual([(0x72, 0xB0, 0x1D), (0xC7, 0x3E, 0x1D)], pixels(icons / name, size, green, red))
 
