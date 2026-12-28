@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,17 @@ def run(part):
     return int(count[-1]) if count else 0, done.returncode == 0, output
 
 
+def report(failed):
+    """Name the cases that failed, and save the whole output of their parts."""
+    with tempfile.NamedTemporaryFile("w", prefix="failed-tests-", suffix=".txt", delete=False) as file:
+        for part, output in failed:
+            file.write("FAILED PART: %s\n%s\n" % (" ".join(part), output))
+            # A part that was stopped or crashed names no case.
+            names = re.findall(r"^(?:FAIL|ERROR): .+", output, re.MULTILINE)
+            print("\n".join(names or ["FAILED PART: %s\n%s" % (" ".join(part), output.strip()[-300:])]))
+    print("The output of the failed parts is in %s" % file.name)
+
+
 def main():
     started = time.monotonic()
     found = find_cases()
@@ -73,14 +85,14 @@ def main():
         results = list(pool.map(run, parts))
 
     failed = [(part, output) for part, (_, passed, output) in zip(parts, results) if not passed]
-    for part, output in failed:
-        print("FAILED PART: %s\n%s" % (" ".join(part), output))
     for name, cases in found.items():
         print("%s: %d cases" % (name, len(cases)))
     ran, expected = sum(count for count, _, _ in results), sum(map(len, found.values()))
     print("Ran %d of %d cases in %.1f seconds. %d of %d parts failed." % (ran, expected, time.monotonic() - started, len(failed), len(parts)))
     if ran != expected:
         print("The number of cases that ran is wrong.")
+    if failed:
+        report(failed)
     sys.exit(1 if failed or ran != expected or not expected else 0)
 
 
