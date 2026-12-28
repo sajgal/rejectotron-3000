@@ -69,6 +69,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mac/get-sparkle.sh "$work/sparkle"
 
+# Sparkle's tool prints the content of a key file that it cannot read, so its output must not appear.
+sign() {
+  if [ -n "$key" ]; then
+    "$work/sparkle/bin/sign_update" --ed-key-file "$key" "$@" 2>/dev/null || return 1
+  else
+    "$work/sparkle/bin/sign_update" --account rejectotron-3000 "$@"
+  fi
+}
+# A small file shows whether the private key is the right one, before the last build is deleted.
+if [ -n "$update_address" ]; then
+  echo "This file tests the key." >"$work/key-test"
+  signature=$(sign -p "$work/key-test") || stop "Nothing was built. Sparkle could not use the private key in ${key:-the Keychain}."
+  swift mac/update-key.swift check "$public_key" "$signature" "$work/key-test" ||
+    stop "Nothing was built. The private key in ${key:-the Keychain} does not belong to the public key in $public_key_file, so the app would refuse the update."
+fi
+
 app="build/$kind/Rejectotron 3000.app"
 contents="$app/Contents"
 image="build/$kind/Rejectotron-3000.dmg"
@@ -125,18 +141,8 @@ echo "Built $image"
 
 if [ -z "$update_address" ]; then exit; fi
 
-# Sparkle's tool prints the content of a key file that it cannot read, so its output must not appear.
-sign() {
-  if [ -n "$key" ]; then
-    "$work/sparkle/bin/sign_update" --ed-key-file "$key" "$@" 2>/dev/null || return 1
-  else
-    "$work/sparkle/bin/sign_update" --account rejectotron-3000 "$@"
-  fi
-}
 not_signed="The update was not signed, so there is no appcast.xml."
 signature=$(sign -p "$image") || stop "$not_signed Sparkle could not use the private key in ${key:-the Keychain}."
-swift mac/update-key.swift check "$public_key" "$signature" "$image" ||
-  stop "$not_signed The private key in ${key:-the Keychain} does not belong to the public key in $public_key_file, so the app would refuse the update."
 
 value() { plutil -extract "$1" raw "$contents/Info.plist"; }
 cat >"$work/appcast.xml" <<END

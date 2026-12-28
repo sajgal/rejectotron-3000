@@ -171,16 +171,18 @@ class StoppedBuildTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         copy_code(self.folder)
-        self.last = [self.folder / "build" / kind / "Rejectotron 3000.app" for kind in ("test", "release")]
-        for app in self.last:
-            app.mkdir(parents=True)
+        # A new build would replace the app, so only a file inside shows that it is still the last one.
+        self.last = [self.folder / "build" / kind / "Rejectotron 3000.app" / "of the last build" for kind in ("test", "release")]
+        for file in self.last:
+            file.parent.mkdir(parents=True)
+            file.touch()
 
     def assert_stops(self, text, *options, code=1, **settings):
         done = build(self.folder, *options, **settings)
         self.assertEqual(code, done.returncode, done.stdout)
         self.assertIn(text, done.stdout)
-        for app in self.last:
-            self.assertTrue(app.exists())
+        for file in self.last:
+            self.assertTrue(file.exists(), "The last build is gone")
         return done.stdout
 
     def test_without_rsvg_convert_it_says_what_to_install(self):
@@ -207,26 +209,15 @@ class StoppedBuildTest(unittest.TestCase):
         for address in ("https://github.com/sajgal/rejectotron-3000/releases/latest/download", "http://localhost.example.com:80", "http://localhost:80@example.com"):
             self.assert_stops("only on this Mac", "--updates-from", address, code=2)
 
-
-class SigningTest(unittest.TestCase):
-    def test_a_private_key_that_does_not_fit_makes_no_appcast_and_stays_out_of_the_output(self):
-        with tempfile.TemporaryDirectory() as folder:
-            folder = Path(folder)
-            copy_code(folder)
-            use_key(folder, make_key(folder / "key"))
-            appcast = folder / "build" / "release" / "appcast.xml"
-            other = make_key(folder / "other")
-            damaged = folder / "damaged"
-            damaged.write_text(other.read_text()[:-4] + "!")
-            for key, text in ((other, "does not belong to the public key"), (damaged, "could not use the private key")):
-                with self.subTest(key.name):
-                    appcast.parent.mkdir(parents=True, exist_ok=True)
-                    appcast.write_text("of the last build")
-                    done = build(folder, "--release", "--key", key)
-                    self.assertEqual(1, done.returncode, done.stdout)
-                    self.assertIn(text, done.stdout)
-                    self.assertNotIn(key.read_text()[:20], done.stdout)
-                    self.assertFalse(appcast.exists())
+    def test_a_private_key_that_does_not_fit_stays_out_of_the_output(self):
+        use_key(self.folder, make_key(self.folder / "key"))
+        other = make_key(self.folder / "other")
+        damaged = self.folder / "damaged"
+        damaged.write_text(other.read_text()[:-4] + "!")
+        for key, text in ((other, "does not belong to the public key"), (damaged, "could not use the private key")):
+            with self.subTest(key.name):
+                output = self.assert_stops(text, "--release", "--key", key)
+                self.assertNotIn(key.read_text()[:20], output)
 
 
 class TestBuildTest(unittest.TestCase):
