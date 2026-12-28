@@ -3,6 +3,7 @@
 //   make-preview <film> <first frame> <number of frames> <frames per second> <preview>
 //
 // Python runs it for one preview at a time and kills it when the preview is no longer wanted.
+// The file of the preview must not exist yet. A run that fails or is killed can leave a part of it, and the next run then says "Cannot Save".
 // The exit code tells why a film cannot play. The last line on standard error says it in words.
 import AppKit
 import AVFoundation
