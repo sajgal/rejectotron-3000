@@ -8,7 +8,7 @@
   :root {
     color-scheme: dark;
     --bg: #161616; --panel: #202020; --line: #343434; --text: #e8e8e8; --dim: #a0a0a0;
-    --yes: #5fbf7a; --no: #d9695f; --open: #555; --warn: #e0b050; --focus: #f2f2f2;
+    --green: #72B01D; --red: #C73E1D; --red-text: #E25C3B; --open: #555; --warn: #e0b050; --focus: #f2f2f2;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -25,7 +25,7 @@
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
   header select { max-width: 320px; }
   #counts { color: var(--dim); font-variant-numeric: tabular-nums; margin-right: auto; }
-  #counts b { font-weight: 600; } #counts .y { color: var(--yes); } #counts .n { color: var(--no); }
+  #counts b { font-weight: 600; } #counts .y { color: var(--green); } #counts .n { color: var(--red-text); }
 
   #older { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; background: var(--warn); color: #1d1503; }
   #older button { background: none; border-color: currentColor; padding: 3px 10px; }
@@ -33,7 +33,7 @@
 
   #bar { display: flex; height: 22px; padding: 6px 16px 0; gap: 1px; }
   #bar i { flex: 1 1 0; min-width: 1px; background: var(--open); cursor: pointer; }
-  #bar i.yes { background: var(--yes); } #bar i.no { background: var(--no); }
+  #bar i.yes { background: var(--green); } #bar i.no { background: var(--red); }
   #bar i.now { box-shadow: 0 -4px 0 var(--focus); }
 
   #switched { position: relative; z-index: 1; text-align: center; }
@@ -43,7 +43,7 @@
 
   #review { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; }
   #stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 6px; overflow: hidden; }
-  #stage.yes { box-shadow: 0 0 0 6px var(--yes); } #stage.no { box-shadow: 0 0 0 6px var(--no); }
+  #stage.yes { box-shadow: 0 0 0 6px var(--green); } #stage.no { box-shadow: 0 0 0 6px var(--red); }
   #stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
   #poster { position: absolute; inset: 0; display: grid; place-items: center; }
   #poster .cell { height: 100%; max-width: 100%; }
@@ -61,17 +61,17 @@
   #info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   #info span { color: var(--dim); font-variant-numeric: tabular-nums; }
   #controls .big { font-size: 16px; font-weight: 600; padding: 10px 26px; }
-  #yes { border-color: var(--yes); color: var(--yes); } #no { border-color: var(--no); color: var(--no); }
-  #yes.on { background: var(--yes); color: #0c1a10; } #no.on { background: var(--no); color: #210b09; }
+  #yes { border-color: var(--green); color: var(--green); } #no { border-color: var(--red); color: var(--red-text); }
+  #yes.on { background: var(--green); color: #0c1a10; } #no.on { background: var(--red); color: #fff; }
 
   #grid { flex: 1; overflow-y: auto; padding: 16px; display: grid; gap: 12px; align-content: start; grid-auto-rows: max-content;
           grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
   #grid button { padding: 0; text-align: left; overflow: hidden; border-width: 2px; }
-  #grid button.yes { border-color: var(--yes); } #grid button.no { border-color: var(--no); }
+  #grid button.yes { border-color: var(--green); } #grid button.no { border-color: var(--red); }
   #grid button.no .cell { opacity: .4; }
   #grid p { margin: 0; padding: 6px 8px; font-size: 12px; display: flex; gap: 8px; }
   #grid p span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #grid .yes p span:last-child { color: var(--yes); } #grid .no p span:last-child { color: var(--no); }
+  #grid .yes p span:last-child { color: var(--green); } #grid .no p span:last-child { color: var(--red-text); }
 
   #message { margin: auto; max-width: 46ch; padding: 24px; text-align: center; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 52ch; padding: 22px; }
@@ -106,8 +106,8 @@
     <button id="speed" aria-label="Preview speed">1x<kbd>S</kbd></button>
     <button id="sound">Sound on<kbd>M</kbd></button>
     <button id="back">Back<kbd>←</kbd></button>
-    <button id="no" class="big">No<kbd>1</kbd></button>
-    <button id="yes" class="big">Yes<kbd>2</kbd></button>
+    <button id="no" class="big">Reject<kbd>Q</kbd></button>
+    <button id="yes" class="big">Pick<kbd>W</kbd></button>
     <button id="skip">Skip<kbd>→</kbd></button>
   </div>
 </main>
@@ -147,7 +147,8 @@ async function api(path, body) {
 
 // A trimmed clip keeps its ID but needs another preview and other still frames. clip_key in select_tool.py makes the same key.
 const keyOf = clip => `${clip.id}:${clip.source.join('-')}`;
-const decision = clip => data.decisions[clip.id];
+const decision = clip => data.decisions[clip.id]; // As the files have it: "yes" is picked, "no" is rejected.
+const words = { yes: 'picked', no: 'rejected' };
 const count = value => data.clips.filter(c => decision(c) === value).length;
 const duration = s => s < 60 ? s.toFixed(1) + ' s' : Math.floor(s / 60) + ' min ' + Math.round(s % 60) + ' s';
 
@@ -200,7 +201,7 @@ const blank = cell => cell.removeAttribute('style');
 
 function refresh() {
   const yes = count('yes'), no = count('no'), left = data.clips.length - yes - no;
-  $('#counts').innerHTML = `<b class="y">${yes}</b> yes, <b class="n">${no}</b> no, <b>${left}</b> undecided`;
+  $('#counts').innerHTML = `<b class="y">${yes}</b> picked, <b class="n">${no}</b> rejected, <b>${left}</b> undecided`;
   $('#create').disabled = busy || !isShown || !no;
   $('#create').title = no ? '' : 'Reject at least one clip first';
   [...$('#bar').children].forEach((e, n) => { e.className = (decision(data.clips[n]) || '') + (n === now ? ' now' : ''); });
@@ -415,7 +416,7 @@ function makeTile(clip) {
   button.onclick = () => { now = data.clips.findIndex(c => c.id === clip.id); setView('review'); };
   button.dataset.key = keyOf(clip);
   cell.className = 'cell'; cell.clip = clip;
-  for (const text of [clip.name, decision(clip) || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
+  for (const text of [clip.name, words[decision(clip)] || 'undecided']) { const s = document.createElement('span'); s.textContent = text; p.append(s); }
   button.append(cell, p);
   seen.observe(cell);
   return button;
@@ -468,7 +469,7 @@ function askCreate(changed) {
     if (changed) tell('The timeline changed in Resolve', ['It has no rejected clips now, so there is nothing to leave out.']).isNotCreated = true;
     return;
   }
-  const lines = [`It keeps ${clips(yes + skipped)} (${yes} yes, ${skipped} skipped) and leaves out ${no} rejected. "${name}" does not change.`];
+  const lines = [`It keeps ${clips(yes + skipped)} (${yes} picked, ${skipped} skipped) and leaves out ${no} rejected. "${name}" does not change.`];
   if (changed) lines.unshift('The timeline changed in Resolve, so nothing was created yet. These are the new numbers.');
   if (data.others) lines.push(`${data.others === 1 ? '1 other item' : data.others + ' other items'}, such as music, voice-over or titles, will also be left out.`);
   lines.push('Don\'t edit in Resolve until this finishes.');
@@ -497,7 +498,7 @@ async function runCreate(shown) {
     } else {
       timeline = r.timeline;
       isCreated = true;
-      report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your yes answers carried over.`]);
+      report = () => tell(`"${r.name}" is ready`, [`It has ${r.kept} clips and is open here and in Resolve. Your picked clips carried over.`]);
     }
   } catch (error) { report = () => { tell('The timeline was not created', [error.message]).isNotCreated = true; }; }
   if (isCreated) tellApp('created', { project: data.project_id, timeline });
@@ -720,10 +721,8 @@ document.addEventListener('pointerup', allowSound);
 document.addEventListener('keyup', allowSound);
 document.addEventListener('keydown', e => {
   if (!isShown || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
-  // Number keys go by position, because some keyboard layouts type a letter or symbol there.
-  const digit = /^(?:Digit|Numpad)([12])$/.exec(e.code);
-  const key = digit ? digit[1] : e.key.toLowerCase();
-  const action = { 1: '#no', 2: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
+  const key = e.key.toLowerCase();
+  const action = { q: '#no', w: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
   if (!action || (view !== 'review' && key !== 'g')) return;
   e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
   if (!e.repeat || key.startsWith('arrow')) $(action).click();

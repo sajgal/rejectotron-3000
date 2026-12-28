@@ -10,6 +10,7 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -75,6 +76,17 @@ def build(folder, *options, **settings):
     if attached:
         raise AssertionError("The build left these disk images attached: {}".format(attached))
     return done
+
+
+def pixels(picture, size, *places):
+    """The colours at these places of a square picture, each from the left and the top."""
+    bitmap = picture.with_suffix(".bmp")
+    subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], stdout=subprocess.DEVNULL, check=True)
+    content = bitmap.read_bytes()
+    start, height, bits = struct.unpack_from("<I", content, 10)[0], struct.unpack_from("<i", content, 22)[0], struct.unpack_from("<H", content, 28)[0]
+    width = (size * bits // 8 + 3) // 4 * 4  # Of one row, in bytes. The rows start at the bottom if the height is positive.
+    first = lambda x, y: start + (y if height < 0 else size - 1 - y) * width + x * bits // 8
+    return [tuple(reversed(content[first(x, y):first(x, y) + 3])) for x, y in places]
 
 
 class DiskImageTest(unittest.TestCase):
@@ -157,6 +169,11 @@ class DiskImageTest(unittest.TestCase):
         subprocess.run(["iconutil", "-c", "iconset", self.app / "Contents" / "Resources" / self.info["CFBundleIconFile"], "-o", icons], check=True)
         sizes = {"icon_%dx%d%s.png" % (size, size, scale) for size in (16, 32, 128, 256, 512) for scale in ("", "@2x")}
         self.assertEqual(sizes, {path.name for path in icons.iterdir()})
+        # The colours are from issue 46. The first place is on the green clip at the left, the second on the red one below the gap.
+        # At 16 pixels the icon has its own drawing.
+        for name, size, green, red in (("icon_16x16.png", 16, (2, 4), (5, 11)), ("icon_128x128.png", 128, (25, 47), (64, 74))):
+            with self.subTest(name):
+                self.assertEqual([(0x72, 0xB0, 0x1D), (0xC7, 0x3E, 0x1D)], pixels(icons / name, size, green, red))
 
     def test_the_program_has_the_independence_notice(self):
         program = (self.app / "Contents" / "MacOS" / self.info["CFBundleExecutable"]).read_bytes()

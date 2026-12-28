@@ -1029,8 +1029,88 @@ class PageTest(test_server.ServerTest):
         self.assertEqual(self.look()["clip"], "c")
         self.assertEqual(self.decisions(), {"a": "yes", "b": "no"})
         self.assertEqual(self.info(), "4 of 6, 1.0 s")
-        self.assertEqual(self.js("return $('#counts').textContent"), "1 yes, 1 no, 4 undecided")
+        self.assertEqual(self.js("return $('#counts').textContent"), "1 picked, 1 rejected, 4 undecided")
         self.assertEqual(self.js("return [...$('#bar').children].map(e => e.className.trim())"), ["yes", "", "no", "now", "", ""])
+
+    def press(self, key, code, *modifiers):
+        """The answer is whether the page used the key. If not, macOS gets it."""
+        held = "".join(", %s: true" % modifier for modifier in modifiers)
+        return self.js("return !document.dispatchEvent(new KeyboardEvent('keydown', { key: '%s', code: '%s', cancelable: true%s }))" % (key, code, held))
+
+    def test_q_rejects_and_w_picks_and_the_same_key_again_clears_it(self):
+        for key, code, decision in (("q", "KeyQ", "no"), ("w", "KeyW", "yes"), ("Q", "KeyQ", "no")):
+            with self.subTest(key):
+                self.show_clip("one", 0)
+                self.assertTrue(self.press(key, code))
+                self.wait_for_clip("b")
+                self.assertEqual(self.decisions(), {"a": decision})
+                self.js("show(0)")
+                self.press(key, code)
+                self.assertEqual((self.look()["clip"], self.decisions()), ("a", {}))
+
+    def test_the_keys_go_by_the_letter_and_not_by_the_place(self):
+        """On a French keyboard, Q is where A is on others."""
+        self.show_clip("one", 0)
+        self.assertFalse(self.press("a", "KeyQ"))
+        self.assertEqual(self.decisions(), {})
+        self.press("q", "KeyA")
+        self.assertEqual(self.decisions(), {"a": "no"})
+
+    def test_number_keys_do_nothing(self):
+        self.show_clip("one", 0)
+        for number in "12":
+            for place in ("Digit", "Numpad"):
+                self.assertFalse(self.press(number, place + number))
+        self.assertEqual((self.look()["clip"], self.decisions()), ("a", {}))
+
+    def test_command_with_q_or_w_is_left_to_macos(self):
+        self.show_clip("one", 0)
+        self.assertFalse(self.press("q", "KeyQ", "metaKey"))
+        self.assertFalse(self.press("w", "KeyW", "metaKey"))
+        self.assertEqual((self.look()["clip"], self.decisions()), ("a", {}))
+
+    def test_reject_is_left_of_pick_and_both_show_their_keys(self):
+        self.show_clip("one", 0)
+        self.assertEqual(self.js("return [...$('#controls').querySelectorAll('.big')].map(b => [b.firstChild.data, b.querySelector('kbd').textContent])"),
+                         [["Reject", "Q"], ["Pick", "W"]])
+        self.js("$('#controls').querySelectorAll('.big')[0].click()")
+        self.js("$('#controls').querySelectorAll('.big')[1].click()")
+        self.assertEqual(self.decisions(), {"a": "no", "b": "yes"})
+
+    def test_decisions_from_before_the_new_words_are_read_and_their_file_stays_as_it_is(self):
+        file, old = self.data / "timeline-of-one.json", '{"decisions": {"a": "yes", "b": "no", "c": "no"}}'
+        file.write_text(old)
+        self.show_clip("one", 3)
+        self.assertEqual(self.js("return $('#counts').textContent"), "1 picked, 2 rejected, 1 undecided")
+        self.js("setView('grid')")
+        self.assertEqual(self.js("return [...$('#grid').children].map(tile => tile.querySelector('p').lastChild.textContent)"),
+                         ["picked", "rejected", "rejected", "undecided"])
+        self.assertEqual(file.read_text(), old)
+
+    def test_message_after_a_creation_says_that_the_picked_clips_carried_over(self):
+        self.show_clip("one", 0)
+        self.js("decide('no'); askCreate(); $('#go').click()")
+        self.wait_until(lambda: (self.dialog() or [""])[0] == '"Cut v1" is ready', "The page does not say that the timeline is ready")
+        self.assertEqual(self.dialog()[1], "It has 0 clips and is open here and in Resolve. Your picked clips carried over.")
+
+    def test_colours_of_picked_and_rejected_clips(self):
+        """The colours are from the table in issue 46."""
+        green, red, red_text, white = "rgb(114, 176, 29)", "rgb(199, 62, 29)", "rgb(226, 92, 59)", "rgb(255, 255, 255)"
+        style = lambda selector, name: self.js("return getComputedStyle($(`%s`)).%s" % (selector, name))
+        self.show_clip("one", 0)
+        labels = [style("#no", "color"), style("#no", "borderTopColor"), style("#yes", "color"), style("#yes", "borderTopColor")]
+        self.assertEqual(labels, [red_text, red, green, green])
+        self.js("decide('no'); decide('yes'); show(0)")
+        self.assertEqual([style("#no", "backgroundColor"), style("#no", "color")], [red, white])
+        self.assertIn(red, style("#stage", "boxShadow"))
+        self.assertEqual([style("#counts .n", "color"), style("#counts .y", "color")], [red_text, green])
+        self.assertEqual([style("#bar > :nth-child(%d)" % n, "backgroundColor") for n in (1, 2)], [red, green])
+        self.js("show(1)")
+        self.assertEqual(style("#yes", "backgroundColor"), green)
+        self.assertIn(green, style("#stage", "boxShadow"))
+        self.js("setView('grid')")
+        tiles = [[style("#grid > :nth-child(%d)" % n, "borderTopColor"), style("#grid > :nth-child(%d) p :last-child" % n, "color")] for n in (1, 2)]
+        self.assertEqual(tiles, [[red, red_text], [green, green]])
 
     def read_log(self):
         return (self.folder / "log").read_text()
@@ -1138,7 +1218,7 @@ class PageTest(test_server.ServerTest):
         self.wait_until(lambda: (self.dialog() or [""])[1:2] == ["The timeline changed in Resolve, so nothing was created yet. These are the new numbers."],
                         "The page does not ask again")
         self.assertEqual(self.js("return sent"), ["a", "b", "c", "d"])
-        self.assertIn("It keeps 2 clips (0 yes, 2 skipped)", self.dialog()[2])
+        self.assertIn("It keeps 2 clips (0 picked, 2 skipped) and leaves out 1 rejected.", self.dialog()[2])
         self.assertEqual(self.look()["clip"], "c")
 
     def test_list_that_arrives_during_a_load_a_creation_or_a_message_is_dropped(self):
@@ -1351,7 +1431,7 @@ class PageTest(test_server.ServerTest):
         self.set_project("two")
         self.check()
         self.wait_until((self.folder / "reading").exists, "The other timeline is not being read")
-        self.js("for (const key of ['1', '2', 'g', 'ArrowRight']) document.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'Digit' + key }));"
+        self.js("for (const key of ['q', 'w', 'g', 'ArrowRight']) document.dispatchEvent(new KeyboardEvent('keydown', { key }));"
                 "$('#toggle').click(); $('#bar').children[2].click()")
         self.assertEqual(self.look()["message"], "Reading the timeline from Resolve…")
         self.assertEqual(self.js("return now"), 1)
@@ -1406,11 +1486,11 @@ class PageTest(test_server.ServerTest):
         self.show_clip("one", 1)
         self.wait_for_note(CANNOT_PLAY)
         self.assertFalse(self.js("return $('#poster').hidden"))
-        for digit, decision, following in ((1, "no", "c"), (2, "yes", "d")):
-            clip = self.look()["clip"]
-            self.js("document.dispatchEvent(new KeyboardEvent('keydown', { key: '%d', code: 'Digit%d' }))" % (digit, digit))
-            self.wait_for_clip(following)
-            self.assertEqual(self.js("return data.decisions['%s']" % clip), decision)
+        self.press("q", "KeyQ")
+        self.wait_for_clip("c")
+        self.press("w", "KeyW")
+        self.wait_for_clip("d")
+        self.assertEqual(self.decisions(), {"b": "no", "c": "yes"})
         self.show_clip("one", 1)
         self.js("$('#skip').click()")
         self.wait_for_clip("c")

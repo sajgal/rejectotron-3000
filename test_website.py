@@ -80,6 +80,16 @@ class WebsiteTest(unittest.TestCase):
         version = plistlib.loads((ROOT / "mac" / "Info.plist").read_bytes())["CFBundleShortVersionString"]
         self.assertEqual(self.page.links.get(DOWNLOAD), "Download the beta, " + version)
 
+    def test_the_page_says_how_to_pick_and_reject(self):
+        """The words are from issue 46."""
+        self.assertIn("Pick or reject each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.", self.page.text)
+        self.assertIn("Each clip plays with sound. Press Q to reject or W to pick, and the next clip starts. Press → to skip.", self.page.text)
+        self.assertNotRegex(self.html, r"(?i)\byes\b|\bno\b(?! grade)")
+
+    def test_the_download_button_is_green(self):
+        self.assertIn(".button { display:inline-block; background:var(--green);", self.html)
+        self.assertIn("--green:#72B01D;", self.html)
+
     def test_the_page_has_the_independence_notice(self):
         self.assertIn(NOTICE, self.page.text)
 

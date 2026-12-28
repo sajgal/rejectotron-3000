@@ -1,6 +1,6 @@
 # Rejectotron 3000
 
-Go through the clips of a DaVinci Resolve timeline, answer yes or no to each, then create a new timeline without the rejected ones.
+Pick or reject each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.
 
 It is a free Mac app, now in beta. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app, or use the terminal script, which needs no build.
 
@@ -151,7 +151,7 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 
 | Key | Action |
 | --- | --- |
-| 1 / 2 | No / yes, then the next clip. The same key again clears the answer. |
+| Q / W | Reject / pick, then the next clip. The same key again clears the answer. |
 | ← / → | Back / skip |
 | Space | Pause or play |
 | M | Sound on or off |
@@ -160,7 +160,7 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 
 ## Clips that cannot play
 
-A clip without a preview stays in its place, with a still frame as the large picture. You can still say yes or no to it or skip it. One line gives the reason:
+A clip without a preview stays in its place, with a still frame as the large picture. You can still pick, reject or skip it. One line gives the reason:
 
 - **The file is missing.** The clip plays by itself once its drive is connected again.
 - **macOS blocks access, Blackmagic RAW is turned off, or Blackmagic RAW Player is missing.** The app has a button that leads to the fix. It checks again when you come back to its window, and the clip then plays by itself.
@@ -176,10 +176,10 @@ The button works once you have rejected at least one clip:
 
 1. It compares your timeline with what the page showed. If the timeline changed, it creates nothing, shows the new numbers and asks again.
 2. It duplicates the timeline. Until the last check, the new one is called "<name> v1 (unfinished)".
-3. It deletes the rejected clips from the duplicate and closes all gaps. Yes clips and skipped clips stay, in their original order. Clips you have not reached count as skipped.
+3. It deletes the rejected clips from the duplicate and closes all gaps. Picked and skipped clips stay, in their original order. Clips you have not reached count as skipped.
 4. It compares every clip that is left with the original. If anything differs, it deletes the new timeline and tells you.
 5. It names the new timeline "<name> v1", or the next free version number. Running it on "<name> v1" makes "<name> v2".
-6. It opens the new timeline in Resolve and in Rejectotron 3000. Yes answers carry over, so only the skipped clips are undecided.
+6. It opens the new timeline in Resolve and in Rejectotron 3000. Your picked clips carry over, so only the skipped clips are undecided.
 
 If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may stay in your project. It may still hold rejected clips. Rejectotron 3000 asks whether to delete it the next time it reads a timeline of that project. After "Keep it", it never asks about that one again. It saves the IDs of the timelines it makes and asks only about those. It does not ask about one that you renamed.
 

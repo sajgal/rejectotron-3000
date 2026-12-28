@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rejectotron 3000: go through your DaVinci Resolve clips, keep the good ones</title>
-<meta name="description" content="A free Mac app for DaVinci Resolve Studio. Say yes or no to each clip on a timeline, then create a new timeline without the rejected ones.">
+<meta name="description" content="A free Mac app for DaVinci Resolve Studio. Pick or reject each clip on a timeline, then create a new timeline without the rejected ones.">
 <link rel="icon" href="icon.svg">
 <style>
-:root { --bg:#161616; --panel:#202020; --line:#343434; --text:#e8e8e8; --dim:#a8a8a8; --yes:#5fbf7a; --no:#d9695f; }
+:root { --bg:#161616; --panel:#202020; --line:#343434; --text:#e8e8e8; --dim:#a8a8a8; --green:#72B01D; }
 * { box-sizing: border-box; } html { color-scheme: dark; }
 body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 -apple-system, system-ui, sans-serif; }
 main, footer { max-width: 760px; margin: 0 auto; padding: 0 24px; }
 header { text-align:center; padding: 72px 24px 40px; max-width: 760px; margin: 0 auto; }
 header img { width:136px; height:136px; } h1 { font-size: clamp(34px,7vw,52px); line-height:1.1; margin: 16px 0 12px; letter-spacing:-.02em; }
 .lead { font-size:20px; color:var(--dim); margin:0 auto 28px; max-width: 34em; text-wrap: balance; }
-.button { display:inline-block; background:var(--yes); color:#0c1a10; font-weight:650; text-decoration:none; padding:14px 28px; border-radius:10px; }
+.button { display:inline-block; background:var(--green); color:#0c1a10; font-weight:650; text-decoration:none; padding:14px 28px; border-radius:10px; }
 .button:hover { filter:brightness(1.1); } :focus-visible { outline:3px solid #f2f2f2; outline-offset:3px; }
 .small { color:var(--dim); font-size:15px; margin-top:14px; text-wrap:balance; }
-h2 { font-size:26px; line-height:1.25; margin:56px 0 12px; } h3 { font-size:18px; margin:28px 0 4px; } a { color:#8fd6a3; }
+h2 { font-size:26px; line-height:1.25; margin:56px 0 12px; } h3 { font-size:18px; margin:28px 0 4px; } a { color:var(--green); }
 .shot { border:1px dashed #555; border-radius:12px; background:var(--panel); color:var(--dim); display:grid; place-items:center; text-align:center; padding:24px; margin:20px 0; }
 main img { display:block; width:100%; height:auto; border-radius:12px; margin:20px 0; }
 .wide { aspect-ratio: 16/10; } .low { aspect-ratio: 16/5; }
@@ -23,18 +23,18 @@ ol, ul { padding-left: 24px; } li { margin: 6px 0; } kbd { font:600 14px ui-mono
 footer { border-top:1px solid var(--line); margin-top:72px; padding-top:24px; padding-bottom:64px; color:var(--dim); font-size:15px; }
 </style></head><body>
 <header><img src="icon.svg" alt=""><h1>Rejectotron 3000</h1>
-<p class="lead">Say yes or no to each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.</p>
+<p class="lead">Pick or reject each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.</p>
 <a class="button" href="https://github.com/sajgal/rejectotron-3000/releases/latest/download/Rejectotron-3000.dmg">Download the beta, 0.9</a>
 <p class="small">Free. Needs DaVinci Resolve Studio 21.2.2 or later, macOS 15 or later, and a Mac with Apple silicon.<br>It does not work with the free version of Resolve.</p></header>
 <main>
 <!-- README.md, "Website", says how to take both pictures. Then this line replaces the empty place:
-<img src="app-window.png" width="1424" height="HEIGHT" alt="The app window with a clip playing. Below it are six still frames and the buttons No and Yes.">
+<img src="app-window.png" width="1424" height="HEIGHT" alt="The app window with a clip playing. Below it are six still frames and the buttons Reject and Pick.">
 -->
 <div class="shot wide">Picture of the app window with a clip playing</div>
 
 <h2>How it works</h2>
 <ol><li>Open your timeline in Resolve, then open Rejectotron 3000. Your clips appear by themselves.</li>
-<li>Each clip plays with sound. Press <kbd>1</kbd> for no or <kbd>2</kbd> for yes, and the next clip starts. Press <kbd>→</kbd> to skip.</li>
+<li>Each clip plays with sound. Press <kbd>Q</kbd> to reject or <kbd>W</kbd> to pick, and the next clip starts. Press <kbd>→</kbd> to skip.</li>
 <li>Click "Create clean timeline". You get a copy of your timeline without the rejected clips and without gaps.</li></ol>
 <p>Your original timeline never changes. The clips you keep have the same grades, effects, speed and sound as before. To check this, the app compares each clip with the original: its length, speed and sound settings, and the LUTs, node names and CDL values of its grade. For Fusion effects it compares only how many there are. If anything differs, it deletes the new timeline.</p>
 

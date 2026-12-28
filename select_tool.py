@@ -474,7 +474,7 @@ def create_if_unchanged(body):
             remember=lambda new_id: remember_unfinished(new_id, project_id, body["timeline"]),
             forget=forget_unfinished,
         )
-        # Yes answers carry over, so only the skipped clips are still undecided.
+        # Picks carry over, so only the skipped clips are still undecided.
         carried = {new: "yes" for old, new in new_ids.items() if decisions.get(old) == "yes"}
         save_state(clean_id, {"decisions": carried})
         return {"timeline": clean_id, "name": name, "kept": len(new_ids)}
