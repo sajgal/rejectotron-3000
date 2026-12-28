@@ -1,6 +1,6 @@
 # Tests
 
-`python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. If a part fails, it prints the names of the failed cases at the end, and the path of a temporary file with the output. It also fails if it ran fewer or more cases than the files have. You can also run each file alone.
+`python3 test_all.py` runs every test file except `test_resolve.py`, in parts at the same time. It finds new test files and cases by itself. If a part fails, it prints the names of the failed cases at the end, and the path of a temporary file with the output. For a part that crashed or took too long, it prints all of its cases and the end of the output. It also fails if it ran fewer or more cases than the files have. You can also run each file alone.
 
 `python3 test_server.py` starts the server as the app and as the terminal script, and sends it requests. It also edits the timeline of a stand-in for Resolve and checks that decisions and previews do not wait while that is read, and that still frames wait only briefly. It takes functions away from the stand-in and checks that the app hears of it, and it checks that the list of functions in `resolve_ops.py` has every one that the code uses. It also compiles the preview program and tries it on generated films, and it compiles and tries the part of the app that chooses the message for the state of Resolve. It does not need Resolve or ffmpeg.
 
@@ -66,7 +66,7 @@ With Resolve open, run:
 python3 test_resolve.py --hold
 ```
 
-It opens the test project with two timelines of generated clips, "Rejectotron check example" and "Rejectotron check second". Control-C deletes every timeline in the test project, also the clean timelines you made there, and opens your previous project again. The last line says which project is open. Keep the test project open until then.
+It opens the test project with two timelines of generated clips, "Rejectotron check example" and "Rejectotron check second". Control-C deletes every timeline in the test project, also the clean timelines you made there, and opens your previous project again. Keep the test project open until then. If nothing goes wrong, the last line that the script prints says which project is open.
 
 `--hold --clips 500` opens one timeline of 500 clips instead, "Rejectotron check long". Creating a clean timeline from it takes several seconds, long enough to quit Resolve or the app meanwhile. If you quit Resolve, open it again before you press Control-C. The script then connects again, deletes the test timelines and opens your project. It does not switch away from a project that is not safe to leave. If Resolve is still closed, the next run deletes the test timelines.
 

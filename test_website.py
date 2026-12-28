@@ -103,8 +103,8 @@ class PublishingTest(unittest.TestCase):
 
     def test_it_publishes_only_the_folder_of_the_website(self):
         # Another step could add files to the folder or publish another one.
-        self.assertEqual(re.findall(r"\buses:\s*([^@\n]*)", self.workflow),
-                         ["actions/checkout", "actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages"])
+        steps = [re.sub(r"@v\d+$", "@version", step) for step in re.findall(r"\buses:\s*(.*)", self.workflow)]
+        self.assertEqual(steps, ["actions/checkout@version", "actions/configure-pages@version", "actions/upload-pages-artifact@version", "actions/deploy-pages@version"])
         self.assertNotRegex(self.workflow, r"\brun:")
         self.assertEqual(re.findall(r"\bpath:\s*(.*)", self.workflow), ["website"])
 

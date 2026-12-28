@@ -21,6 +21,7 @@ PARTS_PER_FILE = 3  # Each part compiles the Swift programs of its cases again, 
 ONE_PART = {"test_build.py"}  # Each part would build the public app again.
 AT_ONCE = max(1, (os.cpu_count() or 1) * 3 // 4)  # Leaves a quarter of the processor cores free.
 LONGEST_PART = 300  # Seconds
+COUNT = r"^Ran (\d+) tests? in "  # A part that ran to its end prints this.
 # Cases that take many seconds. Each gets a part of its own, and these parts start first, so none of them ends last.
 OWN_PART = {
     "test_page.PageTest.test_quit_during_a_creation_waits_until_the_timeline_is_finished",
@@ -48,9 +49,9 @@ def find_cases():
 
 def split(found):
     """The parts to run. Each is a list of IDs."""
-    missing = OWN_PART.difference(*found.values())
+    missing = OWN_PART.difference(*found.values()) | ONE_PART.difference(found)
     if missing:
-        sys.exit("OWN_PART in test_all.py names cases that do not exist: %s" % ", ".join(sorted(missing)))
+        sys.exit("OWN_PART or ONE_PART in test_all.py has names that do not exist: %s" % ", ".join(sorted(missing)))
     parts = [[case] for case in sorted(OWN_PART)]
     for name, cases in found.items():
         rest = [case for case in cases if case not in OWN_PART]
@@ -67,7 +68,7 @@ def run(part):
     except subprocess.TimeoutExpired as error:
         return 0, False, "%s\nStopped after %d seconds." % ((error.output or b"").decode(errors="replace"), LONGEST_PART)
     output = done.stdout.decode(errors="replace")
-    count = re.findall(r"^Ran (\d+) tests? in ", output, re.MULTILINE)
+    count = re.findall(COUNT, output, re.MULTILINE)
     return int(count[-1]) if count else 0, done.returncode == 0, output
 
 
@@ -76,9 +77,10 @@ def report(failed):
     with tempfile.NamedTemporaryFile("w", prefix="failed-tests-", suffix=".txt", delete=False) as file:
         for part, output in failed:
             file.write("FAILED PART: %s\n%s\n" % (" ".join(part), output))
-            # A part that was stopped or crashed names no case.
-            names = re.findall(r"^(?:FAIL|ERROR): .+", output, re.MULTILINE)
-            print("\n".join(names or ["FAILED PART: %s\n%s" % (" ".join(part), output.strip()[-300:])]))
+            if re.search(COUNT, output, re.MULTILINE):
+                print("\n".join(re.findall(r"^(?:FAIL|ERROR): .+", output, re.MULTILINE)))
+            else:  # The part was stopped or crashed, so it does not say which case failed.
+                print("FAILED PART: %s\n%s" % (" ".join(part), output.strip()[-300:]))
     print("The output of the failed parts is in %s" % file.name)
 
 
