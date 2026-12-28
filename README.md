@@ -88,7 +88,7 @@ The app installs only updates that are signed with one private key. Its public k
 
 On another Mac, `generate_keys --account rejectotron-3000 -f FILE` puts the key from that copy into the Keychain.
 
-**Build a release.** Set the version in `mac/Info.plist`, both `CFBundleShortVersionString` and `CFBundleVersion`, and on the download button in `website/index.html`. `mac/build.sh --release` then makes `Rejectotron-3000.dmg` and the signed `appcast.xml` next to it. macOS asks whether `sign_update` may use the key. Both files belong in the same GitHub release, unchanged. Until the first release is public, "Check for Updates" in a release build shows an error, and the daily check shows nothing.
+**Release a version.** [docs/releasing.md](docs/releasing.md) says how to build and publish one.
 
 **Try an update.** A test build never looks for updates, unless you give it an address on this Mac. Make a key for trials in a temporary folder, build and install the old version, then build the new one and serve it:
 
@@ -221,7 +221,6 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 1. Do this once. On GitHub, open Settings > Pages and set Source to "GitHub Actions". Do not choose "Deploy from a branch", because that can publish `docs/`.
 2. Open Actions > Publish website, click "Run workflow" and choose `main`. GitHub shows the workflow there once it is on `main`.
-3. After each release, run it again, so the download button names the new version.
 
 ## Tests
 
