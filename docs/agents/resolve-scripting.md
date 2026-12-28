@@ -4,7 +4,7 @@ These facts are missing from Blackmagic's documentation or differ from it. They 
 
 `test_resolve.py` has working code for most of this. Use its functions, such as `reason_to_stay`, `Previous` and `Bench`, before you write your own.
 
-To try something, write a file and run it with `python3 test_resolve.py --try FILE`. The README says what the file can use. Matej has to agree before you use Resolve. Try a function that the code does not use yet in a run of its own. The script says if Resolve stopped answering during that run, and then only the lines printed before that count.
+To try something, write a file and run it with `python3 test_resolve.py --try FILE`. `docs/testing.md` says what the file can use. Matej has to agree before you use Resolve. Try a function that the code does not use yet in a run of its own. The script says if Resolve stopped answering during that run, and then only the lines printed before that count.
 
 ## Functions
 

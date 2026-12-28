@@ -38,7 +38,7 @@ struct ResolveCopy {
 /// Chooses what the window shows. It opens no window and sends no request, so test_server.py can try it.
 struct ResolveCheck {
     static let oldestVersion = "21.2.2"
-    /// Raise it after test_resolve.py has passed with a newer version. The README says how.
+    /// Raise it after test_resolve.py has passed with a newer version. docs/testing.md says how.
     static let newestTestedVersion = "21.2.2"
     static let longestStart: TimeInterval = 60
     /// While Resolve quits, it reports an empty project and then refuses connections for a few seconds.
