@@ -370,9 +370,10 @@ class MessageTest(SwitchTest):
     STAYS = "The test project was already open, so it stays open afterwards.\n"
     LEFT = "An earlier run left '%s' open, so the test project stays open afterwards.\n" % OTHER_PROJECT
 
-    def run_script(self, project, *arguments):
+    def run_script(self, project, *arguments, saved=True):
         """The output of the whole script with stand-ins, and the project that is open afterwards."""
-        self.manager = Manager(project, {(): [project] if project.name == TEST_PROJECT else [project, Project(TEST_PROJECT)]})
+        projects = [Project(TEST_PROJECT)] if project.name != TEST_PROJECT else []
+        self.manager = Manager(project, {(): projects + [project] * saved})
         resolve, output = Resolve(), io.StringIO()
         resolve.GetVersionString = lambda: "21.2.2"
         self.replace("connect", lambda: (resolve, self.manager))
@@ -402,6 +403,17 @@ class MessageTest(SwitchTest):
         self.assertIn(self.LEFT, output)
         self.assertNotIn(self.STAYS, output)
         self.assertEqual(name, TEST_PROJECT)
+
+    def test_after_hold_it_says_which_project_is_open(self):
+        for project, saved, last in (
+            (Project("Film"), True, "The project 'Film' is open again."),
+            (Project(TEST_PROJECT), True, "The test project is still open."),
+            (Project("Untitled Project"), False, "The project 'Untitled Project' was empty and never saved, so a new empty one with that name is open."),
+        ):
+            with self.subTest(project.name):
+                output, name = self.run_script(project, "--hold", saved=saved)
+                self.assertEqual(name, project.name)
+                self.assertEqual(output.splitlines()[-1], last)
 
 
 class OtherProjectTest(SwitchTest):
@@ -580,7 +592,7 @@ class RestartTest(SwitchTest):
     def test_a_project_opened_after_the_restart_is_open_again_at_the_end(self):
         self.start()
         self.restart(self.other)
-        clean_up(self.bench, self.before)
+        self.assertEqual(clean_up(self.bench, self.before), "The project 'Other' is open again.")
         self.assertEqual(self.bench.emptied, [TEST_PROJECT])
         self.assertIs(self.manager.project, self.other)
 

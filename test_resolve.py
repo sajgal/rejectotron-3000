@@ -888,6 +888,8 @@ class Previous:
         self.page = resolve.GetCurrentPage()
 
     def go_back(self):
+        """Open it again. The answer says what is open now."""
+        opened = "The test project is still open." if self.name == TEST_PROJECT else "The project '%s' is open again." % self.name
         current = self.manager.GetCurrentProject()
         if current and current.GetUniqueId() != self.id and current.GetName() != TEST_PROJECT and not is_other_project(current):
             # Opened by hand during the run. Switching away could write its unsaved changes to disk.
@@ -898,6 +900,7 @@ class Previous:
             project = load(self.manager, self.name)
             if not project and not self.was_saved:
                 project = self.manager.CreateProject(self.name)
+                opened = "The project '%s' was empty and never saved, so a new empty one with that name is open." % self.name
             elif not project or project.GetUniqueId() != self.id:
                 raise Stop("Could not open your project '%s' again. Open it in Resolve yourself." % self.name)
             timeline = project.GetCurrentTimeline()
@@ -905,6 +908,7 @@ class Previous:
                 ops.open_timeline(project, ops.get_timeline(project, self.timeline))
         if self.page and self.resolve.GetCurrentPage() != self.page:
             self.resolve.OpenPage(self.page)
+        return opened
 
 
 def foreign_items(project):
@@ -954,7 +958,10 @@ def was_stopped(manager):
 
 
 def clean_up(bench, before):
-    """Empty the test project and go back to the project that was open before, also after a restart of Resolve."""
+    """Empty the test project and go back to the project that was open before, also after a restart of Resolve.
+
+    The answer says what is open now.
+    """
     restarted = was_stopped(bench.manager)
     if restarted:
         try:
@@ -975,7 +982,8 @@ def clean_up(bench, before):
         remove_other_project(bench.manager)
         bench.empty()
     finally:
-        before.go_back()
+        opened = before.go_back()
+    return opened
 
 
 def run_checks(bench, selected):
@@ -1136,7 +1144,7 @@ def main():
                 signal.signal(signal.SIGINT, signal.SIG_IGN)
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 if bench:
-                    clean_up(bench, before)
+                    opened = clean_up(bench, before)
                 else:
                     before.go_back()
     except (Stop, AssertionError, ops.ResolveError) as error:
@@ -1146,6 +1154,7 @@ def main():
             raise
         sys.exit("STOPPED  Resolve closed while the script was using it. The test timelines are deleted.")
     if args.hold:
+        print(opened)
         return
     if args.file:
         sys.exit(1 if failed else 0)
