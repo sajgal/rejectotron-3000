@@ -195,27 +195,26 @@ If Resolve or Rejectotron 3000 stops during this, an unfinished timeline may sta
 
 `website/` holds the one page for https://sajgal.github.io/rejectotron-3000. Open `website/index.html` to see it. It has no scripts and loads nothing from other addresses. `website/icon.svg` is a copy of `mac/icon.svg`.
 
-**Add the pictures.** The page has two empty places. Both pictures are PNG files, 1424 pixels wide, which is twice the width of the column. The height can be any number.
+**Replace the pictures.** The page has two PNG files. Its column is 712 points wide, so 1424 pixels are enough.
 
 | File | What it shows |
 | --- | --- |
-| `website/app-window.png` | The whole app window with a clip playing, without recognisable people, clients or project names |
-| `website/open-anyway.png` | The Open Anyway button in System Settings > Privacy & Security, cut close around it so it is readable on a phone |
+| `website/app-window.png` | The whole app window with a clip playing, 1424 pixels wide. It shows no client. |
+| `website/open-anyway.png` | The Security part of System Settings > Privacy & Security, with a red frame around Open Anyway. It is cut close, so it is readable on a phone. |
 
-1. Press Command-Shift-4, then Space, and click the window with Option held down. Option leaves out the shadow. For the second picture, press only Command-Shift-4 and drag around the button.
-2. Make each picture 1424 pixels wide. Replace `SCREENSHOT` with its file, and use `website/open-anyway.png` for the second one:
+1. Press Command-Shift-4, then Space, and click the window with Option held down. Option leaves out the shadow. For the second picture, press only Command-Shift-4 and drag around the Security part.
+2. Replace `SCREENSHOT` with the file of the app window:
 
    ```bash
    sips -s format png --resampleWidth 1424 SCREENSHOT --out website/app-window.png
    ```
 
-   This prints the heights:
+3. This prints the sizes. Write them in the two `<img>` lines of `website/index.html`:
 
    ```bash
-   sips -g pixelHeight website/*.png
+   sips -g pixelWidth -g pixelHeight website/*.png
    ```
 
-3. In `website/index.html`, replace each `<div class="shot ...">` with the `<img>` line from the comment above it. Write the height in place of `HEIGHT`, and delete the comment.
 4. Commit the pictures and the page, and bring them to `main` on GitHub. The workflow below publishes what is there, not what is on your Mac.
 
 **Publish.** `.github/workflows/publish-website.yml` publishes `website/` and nothing else. It starts only by hand, never after a push. GitHub's free plan needs a public repository for this.
