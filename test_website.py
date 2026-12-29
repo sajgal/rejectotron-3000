@@ -78,7 +78,7 @@ class WebsiteTest(unittest.TestCase):
 
     def test_the_download_button_names_the_version_of_the_app_and_points_to_the_latest_release(self):
         version = plistlib.loads((ROOT / "mac" / "Info.plist").read_bytes())["CFBundleShortVersionString"]
-        self.assertEqual(self.page.links.get(DOWNLOAD), "Download the beta, " + version)
+        self.assertEqual(self.page.links.get(DOWNLOAD), "Download " + version)
 
     def test_the_page_says_how_to_pick_and_reject(self):
         """The words are from issue 46."""
