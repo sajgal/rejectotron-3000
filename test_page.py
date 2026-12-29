@@ -244,6 +244,22 @@ CANNOT_PLAY = "This clip can't play here. You can still decide from the frames."
 OFFLINE = "The original file is offline. Connect its drive to play this clip."
 
 
+JAVASCRIPT = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"  # Comes with macOS.
+
+
+class PageScriptTest(unittest.TestCase):
+    def test_no_function_has_the_name_of_another_one(self):
+        """In a page, the later one silently replaces the earlier one. The rules for modules make it an error."""
+        before, _, rest = (ROOT / "index.html").read_text().partition("<script>")
+        script = "\n" * before.count("\n") + rest.partition("</script>")[0]  # The error then has the line of index.html.
+        with tempfile.NamedTemporaryFile("w", suffix=".js") as file:
+            file.write(script)
+            file.flush()
+            check = "checkModuleSyntax(readFile(%s))" % json.dumps(file.name)
+            done = subprocess.run([JAVASCRIPT, "-e", check], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+
 class PageTest(test_server.ServerTest):
     LONG_CREATION = 8  # Seconds. WebKit may stop a page that is not in a window, but it does so only after 3 to 6 seconds.
 
