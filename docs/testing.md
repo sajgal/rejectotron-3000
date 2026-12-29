@@ -127,4 +127,4 @@ To see the screen for a missing function, copy the built app, add a name that do
 
 The entry `try-page` in `.claude/launch.json` runs the terminal script on port 8766 from a copy in `build/try`. The copy has its own `data/` folder, so your decisions stay as they are.
 
-An agent that uses computer-use needs full-screen control to open the timeline menu in the app. To see the video, run `open` on the app right before each capture, because it is black behind other windows. Click the buttons by coordinate.
+An agent that uses computer-use needs full-screen control to open the timeline menu in the app. For the rest, the tools that work in the background are enough: `app_screenshot` also shows the video while the app is behind other windows, and `app_click` presses a button by its `element_index`. Use `local.rejectotron.dev` as the app, because the public app has the same name.
