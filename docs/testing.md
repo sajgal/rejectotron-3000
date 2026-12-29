@@ -6,7 +6,7 @@
 
 `python3 test_project_switch.py` checks when `test_resolve.py` may switch projects and that it finds the way back. It does not need Resolve.
 
-`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. You see no window, and it does not need Resolve.
+`python3 test_page.py` loads the page in the app's own web view, with `Page.swift`, `Screen.swift`, `Quitting.swift`, the two files that run Python and a stand-in for Resolve. It checks that the page returns to the right clip after a message and after it loads again. It edits and deletes the timeline and changes the project, and checks that the page follows. It also makes previews fail, checks the line and button on the clip, and checks that the clip plays once the cause is gone. It quits the app during a creation and checks that the app waits, and that it stays open after a failure. It also lets the app start Python itself, ends that process at different moments, and checks what comes back. It also checks that no two functions of the page have the same name. You see no window, and it does not need Resolve.
 
 `python3 test_build.py` builds the public app and its disk image from a copy of the code, so `build/` stays as it is. It checks that no build leaves a disk image attached. It opens the image, copies the app out and checks the signature, the bundle identifier, the version, the commit, the sizes and colours of the icon, that the app has its licence texts, and that the program has the notice for the About window. It also checks that Sparkle is unchanged, that the appcast is signed, and that a build without a key, with a wrong key, with a wrong archive of Sparkle or with uncommitted files stops. It signs with a key that it makes itself. It needs `rsvg-convert` and a macOS with `diskutil image attach`. It does not start the app and does not need Resolve.
 
@@ -18,7 +18,22 @@
 
 `python3 test_private.py` checks that no file that git publishes has a path of a Mac, a drive name or an email address. It allows the placeholders `DRIVE` and `example.com`. It does not look at pictures, issues or names. It does not need Resolve.
 
+## What the hidden window cannot show
+
+`test_page.py` loads the page in a window outside the screen. WebKit treats that one differently from the window of the app:
+
+- An SVG filter on the video worked there, and WebKit ignored it in the app.
+- Animations stand still. Set `currentTime` of `getAnimations()` to see a later moment.
+- A jump in a paused video never finishes, so `seeked` never comes. Send that event yourself.
+- `requestAnimationFrame` runs less than once per second. `requestVideoFrameCallback` follows the video.
+
+After a change to how the page looks or plays, also take a screenshot of a test build before you commit. "Try the app by hand" below says how.
+
 ## Before a push
+
+While you work, run single cases, such as `python3 test_page.py -k lut`. The push runs all of them.
+
+Run builds and tests one after the other. During a build, cases that wait for a process can run out of time.
 
 `.githooks/pre-push` runs `test_all.py` and stops the push if a test fails. It tests the files as they are in the folder, also changes that are not committed. A push that only deletes branches runs no tests. Turn the hook on once in each clone:
 
