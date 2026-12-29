@@ -6,6 +6,10 @@ Maps, tickets and specs are GitHub issues in `sajgal/rejectotron-3000`, not loca
 
 The repository is public, with its history and the earlier edits of issues. In commits, issues and comments, describe footage, projects, people, drives and folders by kind, such as "a Panasonic clip on an external drive".
 
+### Branches
+
+Start new work on a new branch from an updated `main`. When it is done, push the branch and open a pull request. Features from one session may share a branch and a pull request. Matej merges it himself when he wants to.
+
 ### Resolve scripting
 
 Read `docs/agents/resolve-scripting.md` before you call a Resolve function that the code does not use yet, or switch projects.
