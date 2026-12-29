@@ -132,7 +132,10 @@ class DiskImageTest(unittest.TestCase):
 
     def test_the_app_has_the_public_identifier_and_version(self):
         self.assertEqual("io.github.sajgal.rejectotron3000", self.info["CFBundleIdentifier"])
-        self.assertEqual("0.9", self.info["CFBundleShortVersionString"])
+        source = plistlib.loads((ROOT / "mac" / "Info.plist").read_bytes())
+        for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+            self.assertRegex(self.info[key], r"^\d+\.\d+\.\d+$")
+            self.assertEqual(source["CFBundleShortVersionString"], self.info[key])
 
     def test_the_app_names_the_commit_it_was_built_from(self):
         self.assertEqual(self.commit, self.info["SourceCommit"])

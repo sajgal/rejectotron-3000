@@ -2,7 +2,7 @@
 
 Pick or reject each clip on your DaVinci Resolve timeline. Then create a new timeline without the rejected ones.
 
-It is a free Mac app, now in beta. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app, or use the terminal script, which needs no build.
+It is a free Mac app. To download it and see how it works, go to [the website](https://sajgal.github.io/rejectotron-3000). This page is for people who want to build the app, or use the terminal script, which needs no build.
 
 The app and the terminal script need DaVinci Resolve Studio 21.2.2 or later, with Preferences > System > General > "External scripting using" set to Local. The free version of Resolve does not work.
 
@@ -105,7 +105,7 @@ ditto "build/test/Rejectotron 3000.app" "/tmp/trial/Rejectotron 3000.app"
 ```
 
 ```bash
-mac/build.sh --updates-from http://localhost:8000 --key /tmp/trial/TEST-update-key --version 0.9.1
+mac/build.sh --updates-from http://localhost:8000 --key /tmp/trial/TEST-update-key --version 99.0.0
 ```
 
 ```bash

@@ -2,6 +2,10 @@
 
 The repository is public. Everything you push, and every release, is readable at once. The signing key has to exist already: README.md, "Updates", says how to make it.
 
+## Choose the version
+
+Versions follow [semantic versioning](https://semver.org) and always have three numbers, such as `1.0.0`. The tag is the version with a `v` in front. Raise the first number if users have to change something or lose something, the second for new features, and the third if there are only fixes.
+
 ## Prepare
 
 1. Set the version in three places: `CFBundleShortVersionString` and `CFBundleVersion` in `mac/Info.plist`, and the download button in `website/index.html`. `test_website.py` and `test_build.py` check it.
@@ -20,18 +24,18 @@ Install the app from the disk image and try it. If you change a file of the app 
 
 ## Publish
 
-Both files belong in the same release, unchanged. The app refuses a disk image that does not fit the appcast. Replace `1.0` with the version and `NOTES` with a file that has the text for users.
+Both files belong in the same release, unchanged. The app refuses a disk image that does not fit the appcast. Replace `1.0.0` with the version and `NOTES` with a file that has the text for users.
 
 1. Make a draft. Only people with write access see it. Take the commit from the app, so the tag names the right code:
 
    ```bash
-   gh release create v1.0 build/release/Rejectotron-3000.dmg build/release/appcast.xml --draft --target "$(plutil -extract SourceCommit raw 'build/release/Rejectotron 3000.app/Contents/Info.plist')" --title "Rejectotron 3000 1.0" --notes-file NOTES
+   gh release create v1.0.0 build/release/Rejectotron-3000.dmg build/release/appcast.xml --draft --target "$(plutil -extract SourceCommit raw 'build/release/Rejectotron 3000.app/Contents/Info.plist')" --title "Rejectotron 3000 1.0.0" --notes-file NOTES
    ```
 
 2. Publish it. It must be the latest release and not a pre-release, because the download button and the update check use the latest one:
 
    ```bash
-   gh release edit v1.0 --draft=false --prerelease=false --latest
+   gh release edit v1.0.0 --draft=false --prerelease=false --latest
    ```
 
 3. Compare the public files with yours. Both commands print nothing if they are the same:
