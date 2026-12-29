@@ -14,7 +14,7 @@
 
 `python3 test_help.py` checks that the Help menu has its two items, and it checks their addresses with the four versions. It does not click the items. It also checks `LICENSE` and the beginning of `README.md`, and that the form in `.github/ISSUE_TEMPLATE/` has a field for each version. It opens no browser and does not need Resolve. GitHub reads the form only from `main`, so look at it there after a change.
 
-`python3 test_website.py` checks that the website loads nothing from another address, that its files exist, that the page says how to pick and reject, and that the download button is green and has the version from `mac/Info.plist`. It also checks that the workflow starts only by hand and publishes only `website/`. It does not need Resolve or internet.
+`python3 test_website.py` checks that the website loads nothing from another address, that its files exist, that each PNG picture has the size that the page gives, that the page says how to pick and reject, and that the download button is green and has the version from `mac/Info.plist`. It also checks that the workflow starts only by hand and publishes only `website/`. It does not need Resolve or internet.
 
 `python3 test_private.py` checks that no file that git publishes has a path of a Mac, a drive name or an email address. It allows the placeholders `DRIVE` and `example.com`. It does not look at pictures, issues or names. It does not need Resolve.
 

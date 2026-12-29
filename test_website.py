@@ -7,6 +7,7 @@ It needs no Resolve and no internet, so it checks the address of the download on
 """
 import plistlib
 import re
+import struct
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -99,6 +100,14 @@ class WebsiteTest(unittest.TestCase):
                 self.assertIn("alt", attributes)
                 # Only the icon has an empty text, because the name of the app stands below it.
                 self.assertTrue(attributes["alt"] or attributes["src"] == "icon.svg", attributes)
+
+    def test_every_png_has_the_size_that_the_page_gives(self):
+        pictures = [attributes for tag, attributes in self.page.elements if tag == "img" and attributes["src"].endswith(".png")]
+        self.assertTrue(pictures)
+        for attributes in pictures:
+            with self.subTest(attributes["src"]):
+                size = struct.unpack_from(">II", (SITE / attributes["src"]).read_bytes(), 16)  # A PNG file has its width and height there.
+                self.assertEqual(size, (int(attributes["width"]), int(attributes["height"])))
 
     def test_the_icon_is_the_one_of_the_app(self):
         self.assertEqual((SITE / "icon.svg").read_bytes(), (ROOT / "mac" / "icon.svg").read_bytes())
