@@ -588,7 +588,7 @@ class PageTest(test_server.ServerTest):
         self.js("for (let n = 0; n < 11; n++) $('#lut').click(); await lutSaved")
         self.assertEqual(json.loads((self.data / "app settings.json").read_text()), {"lut": True})
 
-    def test_lut_shows_v_log_grey_and_white_as_a_normal_picture_does(self):
+    def test_lut_keeps_v_log_grey_and_has_deep_shadows_and_bright_whites(self):
         """The codes for black, 18% grey and 90% white are from Panasonic's V-Log reference."""
         def shown(code):
             grey = round((code - 64) / 876 * 255)
@@ -597,8 +597,9 @@ class PageTest(test_server.ServerTest):
             return green / 255
 
         self.assertLess(shown(128), 0.02)
+        self.assertAlmostEqual(shown(250), 0.086, delta=0.012)
         self.assertAlmostEqual(shown(433), 0.41, delta=0.02)
-        self.assertAlmostEqual(shown(602), 0.83, delta=0.03)
+        self.assertAlmostEqual(shown(602), 0.877, delta=0.015)
         self.assertEqual(shown(940), 1)
         levels = [shown(code) for code in range(64, 941, 73)]
         self.assertEqual(levels, sorted(levels))

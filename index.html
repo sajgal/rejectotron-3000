@@ -755,7 +755,8 @@ const LUT_SHADER = `
   // The player has stretched the 10-bit codes 64 to 940 to 0 to 1. The rest is Panasonic's V-Log formula.
   float light(float shown) {
     float v = (876.0 * shown + 64.0) / 1023.0;
-    return max(0.0, v < 0.181 ? (v - 0.125) / 5.6 : pow(10.0, (v - 0.598206) / 0.241514) - 0.00873);
+    float x = max(0.0, v < 0.181 ? (v - 0.125) / 5.6 : pow(10.0, (v - 0.598206) / 0.241514) - 0.00873);
+    return 0.18 * pow(x / 0.18, 1.15); // More contrast. 18% grey stays as bright as it is.
   }
   float rec709(float x) { return x < 0.018 ? 4.5 * x : 1.099 * pow(x, 0.45) - 0.099; }
   // Highlights are brighter than Rec. 709 can show, so everything above the shoulder is pressed together up to white.
