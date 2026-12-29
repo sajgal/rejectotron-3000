@@ -20,7 +20,7 @@ Read `docs/releasing.md` before you build or publish a release.
 
 ### Tests
 
-Read `docs/testing.md` before you run `test_resolve.py`, try the app by hand, or add a test file.
+Read `docs/testing.md` before you change how the page looks or plays, run `test_resolve.py`, try the app by hand, or add a test file.
 
 - `test_server.py` covers the Python process, its HTTP requests, the Swift preview program and `ResolveCheck.swift`, which chooses the screen for the state of Resolve. It needs no Resolve.
 - `test_page.py` covers what `index.html`, `Page.swift`, `Screen.swift`, `Quitting.swift`, `PythonKeeper.swift` and `PythonServer.swift` do together, in a web view outside the screen. It needs no Resolve.
