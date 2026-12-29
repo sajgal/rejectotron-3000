@@ -8,7 +8,7 @@ The repository is public, with its history and the earlier edits of issues. In c
 
 ### Branches
 
-Start each feature on a new branch from an updated `main`. When it is done, push the branch and open a pull request. Matej merges it himself when he wants to.
+Start new work on a new branch from an updated `main`. When it is done, push the branch and open a pull request. Features from one session may share a branch and a pull request. Matej merges it himself when he wants to.
 
 ### Resolve scripting
 
