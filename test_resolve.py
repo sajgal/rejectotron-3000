@@ -243,6 +243,28 @@ def deletes_unfinished_timeline(bench):
     expect("The original timeline", bench.snapshot(original), before)
 
 
+@check("Finds an unfinished timeline whose ID was not saved")
+def finds_unfinished_timeline_without_saved_id(bench):
+    original = bench.example()
+    reject_first_clip(original)
+
+    def stop(*_):
+        raise PythonStopped()
+
+    remember, select_tool.remember_id = select_tool.remember_id, stop
+    try:
+        create_as_page(original)
+    except PythonStopped:
+        pass
+    finally:
+        select_tool.remember_id = remember
+    left = ops.find_by_name(bench.project, original.GetName() + " v1 (unfinished)")
+    page = select_tool.session(original.GetUniqueId())
+    expect("Unfinished timelines", page["unfinished"], [{"id": left.GetUniqueId(), "name": left.GetName()}])
+    expect("Whether another one may appear", page["look_again"], False)
+    expect("Saved IDs", saved_ids(), [left.GetUniqueId()])
+
+
 @check("Keeps an unfinished timeline and never asks about it again")
 def keeps_unfinished_timeline(bench):
     original = bench.example()

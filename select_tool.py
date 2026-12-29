@@ -98,6 +98,7 @@ def unfinished_path():
 def load_unfinished():
     """Timeline ID -> the IDs of its project and its original.
 
+    While Resolve duplicates the original, nobody knows the new ID. Until then, name_key() stands in its place, and the entry also has the name.
     A timeline that is missing from its project stays here, because an undo in Resolve can bring it back.
     """
     path = unfinished_path()
@@ -108,12 +109,52 @@ def save_unfinished(unfinished):
     write_json(unfinished_path(), unfinished)
 
 
-def remember_unfinished(timeline_id, project_id, original_id):
-    save_unfinished({**load_unfinished(), timeline_id: {"project": project_id, "original": original_id}})
+LONGEST_DUPLICATION = 600  # Seconds. Resolve needs a few for 500 clips.
 
 
-def forget_unfinished(timeline_id):
-    save_unfinished({key: value for key, value in load_unfinished().items() if key != timeline_id})
+def name_key(project_id, name):
+    return "%s %s" % (project_id, name)  # The space keeps it apart from any timeline ID.
+
+
+def remember_name(project_id, original_id, name):
+    entry = {"project": project_id, "original": original_id, "name": name, "since": time.time()}
+    save_unfinished({**load_unfinished(), name_key(project_id, name): entry})
+
+
+def remember_id(project_id, original_id, name, timeline_id):
+    """Put the ID in the place of the name, in one step, so a stop never loses both."""
+    others = without(load_unfinished(), name_key(project_id, name))
+    save_unfinished({**others, timeline_id: {"project": project_id, "original": original_id}})
+
+
+def forget_unfinished(*keys):
+    save_unfinished(without(load_unfinished(), *keys))
+
+
+def without(unfinished, *keys):
+    return {key: value for key, value in unfinished.items() if key not in keys}
+
+
+def replace_names_with_ids(project):
+    """Save the ID of each unfinished timeline that Resolve made after Python had stopped. The answer is whether one is still missing.
+
+    After LONGEST_DUPLICATION a missing one never comes, so its name is forgotten. Later, another timeline may get that name.
+    """
+    project_id = project.GetUniqueId()
+    is_missing_one = False
+    for entry in load_unfinished().values():
+        if entry["project"] != project_id or "name" not in entry:
+            continue
+        timeline = ops.find_by_name(project, entry["name"])
+        timeline_id = timeline and timeline.GetUniqueId()
+        if timeline_id:
+            remember_id(project_id, entry["original"], entry["name"], timeline_id)
+        # After a switch to another project, the old objects answer None to everything.
+        elif time.time() - entry["since"] > LONGEST_DUPLICATION and project.GetUniqueId() == project_id:
+            forget_unfinished(name_key(project_id, entry["name"]))
+        else:
+            is_missing_one = True
+    return is_missing_one
 
 
 class StillCreating(ops.ResolveError):
@@ -141,7 +182,7 @@ def unfinished_timelines(project):
     One with another name is left out: the user renamed it, or Python stopped just after it was finished.
     """
     project_id = project.GetUniqueId()
-    saved = [key for key, value in load_unfinished().items() if value["project"] == project_id]
+    saved = [key for key, value in load_unfinished().items() if value["project"] == project_id and "name" not in value]
     found = [project.GetTimelineFromUniqueId(timeline_id) for timeline_id in saved]
     return [t for t in found if t and ops.has_unfinished_name(t)]
 
@@ -383,13 +424,28 @@ def edited_clips(timeline_id):
 
 
 def unfinished_to_ask_about(project):
+    """The unfinished timelines, and whether the page should look again because another one may still appear."""
     if not load_unfinished():
-        return []
+        return {"unfinished": [], "look_again": False}
     try:
         with only_creation():
-            return [{"id": t.GetUniqueId(), "name": t.GetName()} for t in unfinished_timelines(project)]
+            look_again = replace_names_with_ids(project)
+            found = [{"id": t.GetUniqueId(), "name": t.GetName()} for t in unfinished_timelines(project)]
+            return {"unfinished": found, "look_again": look_again}
     except StillCreating:
-        return []
+        return {"unfinished": [], "look_again": True}
+
+
+def unfinished_in(project_id):
+    with ops.LOCK:
+        return unfinished_to_ask_about(get_open_project(project_id))
+
+
+def get_open_project(project_id):
+    project = ops.get_project()
+    if project_id and project.GetUniqueId() != project_id:
+        raise ops.NoSuchTimeline("Another project was opened in Resolve.")
+    return project
 
 
 def resolve_state(timelines, process=None):
@@ -437,9 +493,7 @@ def resolve_state(timelines, process=None):
 def session(timeline_id, project_id=None):
     """Everything that the page shows about this timeline, or about the open one. With a project ID, only from that project."""
     with ops.LOCK:
-        project = ops.get_project()
-        if project_id and project.GetUniqueId() != project_id:
-            raise ops.NoSuchTimeline("Another project was opened in Resolve.")
+        project = get_open_project(project_id)
         timeline = ops.get_timeline(project, timeline_id) if timeline_id else project.GetCurrentTimeline()
         if not timeline:
             raise ops.ResolveError("Open a timeline in Resolve first.")
@@ -453,7 +507,7 @@ def session(timeline_id, project_id=None):
             **read_for_page(timeline, timeline_id),
             "next": ops.next_version_name(project, timeline.GetName()),
             "newer": newer and {"id": newer.GetUniqueId(), "name": newer.GetName()},
-            "unfinished": unfinished_to_ask_about(project),
+            **unfinished_to_ask_about(project),
             "settings": load_settings(),
         }
 
@@ -487,14 +541,21 @@ def create_if_unchanged(body):
         if read_clips(original) != {"clips": body["clips"], "others": body["others"]}:
             return {"changed": True}
         project_id = project.GetUniqueId()
+
+        def remember(name, new_id=None):
+            if new_id:
+                remember_id(project_id, body["timeline"], name, new_id)
+            else:
+                remember_name(project_id, body["timeline"], name)
+
         decisions = load_state(body["timeline"])["decisions"]
         rejected = {clip for clip, value in decisions.items() if value == "no"}
         clean_id, name, new_ids = ops.create_clean_timeline(
             project,
             original,
             rejected,
-            remember=lambda new_id: remember_unfinished(new_id, project_id, body["timeline"]),
-            forget=forget_unfinished,
+            remember=remember,
+            forget=lambda name, new_id: forget_unfinished(name_key(project_id, name), new_id),
         )
         # Picked clips carry over, so only the skipped clips are still undecided.
         carried = {new: "yes" for old, new in new_ids.items() if decisions.get(old) == "yes"}
@@ -612,6 +673,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(resolve_state(dict(pair.split(":") for pair in pairs), query.get("process")))
         elif url.path == "/api/session":
             self.reply(session(query.get("timeline"), query.get("project")))
+        elif url.path == "/api/unfinished":
+            self.reply(unfinished_in(query.get("project")))
         elif url.path == "/api/clips":
             self.reply(edited_clips(query.get("timeline")))
         elif url.path == "/api/strip":

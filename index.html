@@ -88,6 +88,7 @@
 
   #message { margin: auto; max-width: 46ch; padding: 24px; text-align: center; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 52ch; padding: 22px; }
+  dialog:focus-visible { outline: none; } /* Only its buttons show the focus. */
   dialog::backdrop { background: #000a; }
   dialog h2 { margin: 0 0 10px; font-size: 18px; } dialog p { margin: 0 0 10px; }
   dialog ol { margin: 0; padding-left: 22px; } dialog li { margin: 0 0 8px; }
@@ -131,12 +132,13 @@
 <main id="grid" hidden></main>
 <div id="message">Reading the timeline from Resolve…</div>
 
-<dialog id="dialog"><h2></h2><div></div><footer><button id="cancel">Cancel</button><button id="go">Create timeline</button></footer></dialog>
+<dialog id="dialog" tabindex="-1"><h2></h2><div></div><footer><button id="cancel">Cancel</button><button id="go">Create timeline</button></footer></dialog>
 
 <script>
 const $ = s => document.querySelector(s);
 let data, now = 0, view = 'review', busy = false, loadToken = 0, reads = 0, readFailed = false;
 let isShown = false, updating = false; // Whether the timeline is read and nothing covers it, and whether an edit in Resolve is being read.
+let looking = false; // Whether the page asks Python about an unfinished timeline that was still missing.
 const lastPlaces = new Map(); // Timeline -> its clips, the current one and the view when the page last had clips. An edit may remove that one.
 let secondsToRead = 6, switchTimer;
 let soundOn = true, previewSpeed = 1, decisionCount = 0;
@@ -654,6 +656,7 @@ function drawBar() {
 // The app calls this every 2 seconds with what its check found in Resolve. If the timeline was edited, the page reads its clips
 // again while the user goes on. An answer that comes after the start of a load, a creation or a message is dropped.
 async function compareClips(timeline, listId) {
+  lookForUnfinished();
   const isOutdated = () => isShown && !busy && data.timeline === timeline && data.list_id !== listId;
   if (updating || !isOutdated()) return;
   const read = reads;
@@ -664,6 +667,23 @@ async function compareClips(timeline, listId) {
     if (read === reads && isOutdated()) updateClips(answer);
   } catch {} // The next check tries again.
   finally { updating = false; }
+}
+
+// If Python stopped while Resolve duplicated a timeline, the unfinished one may appear only after the page has read the timeline.
+async function lookForUnfinished() {
+  if (looking || !isShown || busy || !data.look_again) return;
+  const read = reads;
+  looking = true;
+  try {
+    const answer = await api('/api/unfinished?project=' + data.project_id);
+    if (read !== reads || busy) return;
+    const known = data.unfinished.map(timeline => timeline.id), wasOpen = $('#dialog').open;
+    Object.assign(data, answer);
+    data.unfinished.filter(timeline => !known.includes(timeline.id)).forEach(askAboutUnfinished);
+    // The user is in the middle of the review, so the space bar must not press "Keep it" just as the question appears.
+    if (!wasOpen && $('#dialog').open) $('#dialog').focus();
+  } catch {} // The next check tries again.
+  finally { looking = false; }
 }
 
 function updateClips({ clips, others, list_id, decisions }) {

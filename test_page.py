@@ -68,10 +68,10 @@ def has_unfinished_name(timeline):
 Project.GetTimelineFromUniqueId = lambda self, timeline_id: Timeline(timeline_id)
 
 def create_clean_timeline(project, original, rejected, remember, forget):
-    remember("clean-of-" + project.GetUniqueId())
+    remember("name", "clean-of-" + project.GetUniqueId())
     while (FOLDER / "slow").exists():
         time.sleep(0.01)
-    forget("clean-of-" + project.GetUniqueId())
+    forget("name", "clean-of-" + project.GetUniqueId())
     if (FOLDER / "fail").exists():
         raise ResolveError("It went wrong.")
     (FOLDER / "finished").touch()
@@ -881,6 +881,25 @@ class PageTest(test_server.ServerTest):
         self.crash_python()  # The next restart has nothing to say about it.
         self.return_to_clip("c")
         self.assertIsNone(self.dialog())
+
+    def test_app_asks_once_about_a_timeline_that_resolve_makes_after_the_restart(self):
+        with (self.code / "select_tool.py").open("a") as code:
+            code.write("\nops.find_by_name = lambda project, name: ops.Timeline('clean-of-one') if (ops.FOLDER / 'made').exists() else None\n")
+        entry = {"project": "one", "original": "timeline-of-one", "name": "name", "since": time.time()}
+        (self.data / "unfinished timelines.json").write_text(json.dumps({"one name": entry}))
+        self.show_clip_by_app("one", 2)
+        self.app_check()
+        self.assertIsNone(self.dialog())
+        (self.folder / "made").touch()
+        self.app_check()
+        self.wait_until(self.dialog, "The page does not ask")
+        self.assertEqual((self.dialog(), self.look()["clip"]), (self.ASK, "c"))
+        # The user may be pressing the space bar to pause the video, and that must not answer.
+        self.assertEqual(self.js("return document.activeElement.id"), "dialog")
+        self.app_check()
+        self.js("$('#cancel').click(); await new Promise(done => setTimeout(done, 100))")
+        self.assertIsNone(self.dialog())
+        self.assertEqual((self.data / "unfinished timelines.json").read_text(), "{}")
 
     def delete_unfinished_timeline(self, stand_in=""):
         """Python asks about an unfinished timeline at the first start. The user goes to clip c, opens the overview and deletes it."""
