@@ -521,6 +521,89 @@ class PageTest(test_server.ServerTest):
             self.press("m", "KeyM")
             self.assertEqual(shown(), state)
 
+    def lut_label(self):
+        return self.js("return $('#lut').firstChild.data")
+
+    # The color in the middle of the video, and of the canvas that covers it, or null if that is hidden. Both are of the same frame.
+    COLORS = """
+        const copy = new OffscreenCanvas(1, 1).getContext('2d'), video = $('#video'), canvas = $('#picture');
+        copy.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 1, 1, 0, 0, 1, 1);
+        const inVideo = [...copy.getImageData(0, 0, 1, 1).data].slice(0, 3), inCanvas = new Uint8Array(4);
+        drawLut();
+        gl.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, inCanvas);
+        return [inVideo, canvas.hidden ? null : [...inCanvas].slice(0, 3)]
+    """.replace("\n", " ")
+
+    def through_lut(self, *color):
+        """What the LUT makes of this color, from 0 to 255 for red, green and blue."""
+        return self.js("const c = new OffscreenCanvas(8, 8), d = c.getContext('2d'), p = new Uint8Array(4); d.fillStyle = 'rgb(%d,%d,%d)';" % color
+                       + "d.fillRect(0, 0, 8, 8); paintThroughLut(c); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); return [...p].slice(0, 3)")
+
+    def test_l_and_its_button_turn_the_lut_on_and_off_for_the_video_only(self):
+        shutil.copy(self.real_film, self.film)
+        self.show_clip("one", 0)
+        self.wait_until_it_plays()
+        self.assertEqual((self.lut_label(), self.js(self.COLORS)[1]), ("LUT off", None))
+        self.assertTrue(self.press("l", "KeyL"))
+        self.assertEqual(self.lut_label(), "LUT on")
+        in_video, in_canvas = self.js(self.COLORS)
+        for found, expected in zip(in_canvas, self.through_lut(*in_video)):
+            self.assertAlmostEqual(found, expected, delta=6)
+        self.assertNotEqual(in_video, in_canvas)
+        self.assertEqual(self.js("return [$('#picture').width, $('#picture').height]"), self.js("return [$('#video').videoWidth, $('#video').videoHeight]"))
+        self.js("show(1)")  # It cannot play, so the canvas must not show the last clip.
+        self.assertTrue(self.js("return $('#picture').hidden"))
+        self.js("show(0)")
+        self.wait_until_it_plays()
+        self.assertFalse(self.js("return $('#picture').hidden"))
+        self.js("$('#lut').click()")
+        self.assertEqual((self.lut_label(), self.js("return $('#picture').hidden")), ("LUT off", True))
+        self.js("setView('grid')")
+        self.assertFalse(self.press("l", "KeyL"))
+        self.assertEqual(self.lut_label(), "LUT off")
+
+    def test_lut_follows_the_video_and_a_jump_while_it_is_paused(self):
+        shutil.copy(self.real_film, self.film)
+        self.show_clip("one", 0)
+        self.wait_until_it_plays()
+        self.js("$('#lut').click(); window.drawn = 0; const paint = paintThroughLut; paintThroughLut = picture => { drawn++; paint(picture); }")
+        self.wait_until(lambda: self.js("return drawn") > 5, "The canvas does not follow the video")
+        self.js("$('#video').pause(); await new Promise(done => setTimeout(done, 300)); drawn = 0")
+        # WebKit never finishes a jump of a paused video in this window, so the test sends the event for its end.
+        self.js("$('#video').dispatchEvent(new Event('seeked'))")
+        self.wait_until(lambda: self.js("return drawn") > 0, "The canvas does not follow a jump in a paused video")
+
+    def test_lut_stays_as_the_user_left_it(self):
+        self.show_clip_by_app("one", 0)
+        for state in ("LUT on", "LUT off", "LUT on"):
+            self.press("l", "KeyL")
+            saved = self.data / "app settings.json"
+            self.wait_until(lambda: saved.exists() and json.loads(saved.read_text()) == {"lut": state == "LUT on"}, "It was not saved")
+            self.crash_python()  # The next Python and page know only what is on disk, as after a quit.
+            self.return_to_clip("a")
+            self.assertEqual(self.lut_label(), state)
+
+    def test_last_of_two_quick_changes_of_the_lut_is_saved(self):
+        self.show_clip("one", 0)
+        self.js("for (let n = 0; n < 11; n++) $('#lut').click(); await lutSaved")
+        self.assertEqual(json.loads((self.data / "app settings.json").read_text()), {"lut": True})
+
+    def test_lut_keeps_v_log_grey_and_has_deep_shadows_and_bright_whites(self):
+        """The codes for black, 18% grey and 90% white are from Panasonic's V-Log reference."""
+        def shown(code):
+            grey = round((code - 64) / 876 * 255)
+            red, green, blue = self.through_lut(grey, grey, grey)
+            self.assertLessEqual(max(red, green, blue) - min(red, green, blue), 1)
+            return green / 255
+
+        self.assertLess(shown(128), 0.02)
+        self.assertAlmostEqual(shown(250), 0.086, delta=0.012)
+        self.assertAlmostEqual(shown(433), 0.41, delta=0.02)
+        self.assertAlmostEqual(shown(602), 0.877, delta=0.015)
+        self.assertEqual(shown(940), 1)
+        levels = [shown(code) for code in range(64, 941, 73)]
+        self.assertEqual(levels, sorted(levels))
+
     def test_sound_speed_and_overview_stay_after_a_restart(self):
         self.show_clip_by_app("one", 0)
         self.assertEqual(self.controls(), ["Sound on", "1x", "Overview", False])
@@ -1514,7 +1597,7 @@ class PageTest(test_server.ServerTest):
         self.wait_until(lambda: self.note() == list(note), "The clip does not show %s" % (note,))
 
     def wait_until_it_plays(self):
-        self.wait_until(lambda: self.js("return $('#poster').hidden && $('#video').currentTime > 0"), "The clip does not play")
+        self.wait_until(lambda: self.js("return $('#loading').hidden && $('#poster').hidden && $('#video').currentTime > 0"), "The clip does not play")
         self.assertEqual(self.note(), [])
 
     def dialog(self):
@@ -1587,6 +1670,34 @@ class PageTest(test_server.ServerTest):
         self.assertEqual((self.look()["clip"], self.video_time(), self.note()), ("b", 0, [CANNOT_PLAY]))
         self.js("setView('grid')")
         self.assertFalse(self.press("e", "KeyE"))
+
+    def covers(self):
+        """What covers the video."""
+        return self.js("return ['loading', 'poster'].filter(id => !$('#' + id).hidden)")
+
+    def spinner_after(self, milliseconds):
+        """Whether the spinner can be seen after this time. Animations stand still in this window, so this moves their clock."""
+        return self.js("const spinner = $('#loading i'); spinner.getAnimations().forEach(a => { a.currentTime = %d; });"
+                       "return getComputedStyle(spinner).visibility === 'visible'" % milliseconds)
+
+    def test_clip_that_waits_for_its_preview_shows_a_spinner_and_never_a_still_frame(self):
+        self.write_program(self.program, '#!/bin/bash\nwhile [ ! -e "%s" ]; do sleep 0.05; done\nexec "%s" "$@"\n' % (self.folder / "go", self.real_program))
+        shutil.copy(self.real_film, self.film)
+        self.show_clip("one", 0)
+        self.assertEqual([self.spinner_after(time) for time in (0, 300, 400)], [False, False, True])
+        self.assertEqual((self.covers(), self.js("return $('#loading').textContent"), self.note()), (["loading"], "Preparing preview", []))
+        self.js("window.posters = 0; new MutationObserver(() => posters += !$('#poster').hidden).observe($('#poster'), { attributes: true })")
+        (self.folder / "go").touch()
+        self.wait_until_it_plays()
+        self.assertEqual(self.covers(), [])
+        self.js("show(0)")  # The preview is ready now.
+        self.wait_until_it_plays()
+        self.assertEqual(self.js("return posters"), 0)
+
+    def test_clip_that_cannot_play_shows_a_still_frame_in_place_of_the_spinner(self):
+        self.show_clip("one", 1)
+        self.wait_for_note(CANNOT_PLAY)
+        self.assertEqual(self.covers(), ["poster"])
 
     def test_missing_file_plays_once_it_is_back(self):
         self.show_clip("one", 0)

@@ -67,6 +67,27 @@ def write_json(path, content):
     temp.replace(path)
 
 
+# --- Settings -------------------------------------------------------------
+
+
+def settings_path():
+    return DATA / "app settings.json"  # The space keeps it apart from the file of any timeline ID.
+
+
+def load_settings():
+    """What the user chose in the page and finds again after a quit."""
+    path = settings_path()
+    return json.loads(path.read_text()) if path.exists() else {"lut": False}
+
+
+def save_settings(body):
+    if not isinstance(body["lut"], bool):
+        raise ValueError("bad setting")
+    with MUST_FINISH:
+        write_json(settings_path(), {"lut": body["lut"]})
+    return {}
+
+
 # --- Unfinished timelines -------------------------------------------------
 
 
@@ -433,6 +454,7 @@ def session(timeline_id, project_id=None):
             "next": ops.next_version_name(project, timeline.GetName()),
             "newer": newer and {"id": newer.GetUniqueId(), "name": newer.GetName()},
             "unfinished": unfinished_to_ask_about(project),
+            "settings": load_settings(),
         }
 
 
@@ -613,6 +635,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/decision": decide,
             "/api/create": create,
             "/api/unfinished": answer_unfinished,
+            "/api/settings": save_settings,
             "/api/previews/delete": self.delete_previews,
             "/api/previews/check": self.check_previews,
         }.get(self.path)

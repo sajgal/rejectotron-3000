@@ -492,6 +492,12 @@ class AppTest(ServerTest):
         self.assertEqual(saved, {"decisions": {"c1": "no"}})
         self.assertFalse((self.code / "data").exists())
 
+    def test_setting_that_is_no_yes_or_no_is_refused(self):
+        self.ready_app()
+        for lut in ("on", None, 1):
+            self.assertEqual(self.ask("/api/settings", {"lut": lut}, Cookie=self.cookie, X_Select_Tool="1")[0], 500, lut)
+        self.assertEqual(list(self.data.glob("*")), [])
+
     def test_start_deletes_only_half_made_previews(self):
         for name in ("half.part", "half.part.sb-eb010713-DLmZGD", "whole.mp4"):
             (self.previews / name).touch()

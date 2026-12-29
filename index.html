@@ -44,9 +44,17 @@
   #review { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; }
   #stage { flex: 1; min-height: 0; position: relative; background: #000; border-radius: 6px; overflow: hidden; }
   #stage.yes { box-shadow: 0 0 0 6px var(--green); } #stage.no { box-shadow: 0 0 0 6px var(--red); }
-  #stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #stage video, #stage canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #stage canvas { position: absolute; inset: 0; }
   #poster { position: absolute; inset: 0; display: grid; place-items: center; }
   #poster .cell { height: 100%; max-width: 100%; }
+  #loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: #000; color: var(--dim); }
+  /* Most previews are ready before their clip appears. The delay keeps the spinner from flashing up for those. */
+  #loading > * { animation: appear 0s .35s backwards; }
+  #loading i { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--text); border-radius: 50%;
+               animation: appear 0s .35s backwards, turn .9s linear infinite; }
+  @keyframes appear { from { visibility: hidden; } }
+  @keyframes turn { to { rotate: 1turn; } }
   #progress { position: absolute; inset: auto 0 0; height: 20px; cursor: pointer; touch-action: none; }
   #progress::before, #progress i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #fff4; }
   #progress i { background: var(--focus); transform: scaleX(0); transform-origin: left; }
@@ -65,7 +73,7 @@
   #sound .on, #sound .off { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
   #sound[aria-label="Sound on"] .off, #sound[aria-label="Sound off"] .on { display: none; }
   #controls .big { font-size: 16px; font-weight: 600; padding: 10px 26px; }
-  @media (max-width: 1000px) { #controls { gap: 6px; } #controls button { padding-inline: 8px; } #controls .big { padding-inline: 14px; } }
+  @media (max-width: 1000px) { #controls { gap: 5px; } #controls button { padding-inline: 6px; } #controls .big { padding-inline: 11px; } #controls kbd { margin-left: 5px; } }
   #yes { border-color: var(--green); color: var(--green); } #no { border-color: var(--red); color: var(--red-text); }
   #yes.on { background: var(--green); color: #0c1a10; } #no.on { background: var(--red); color: #fff; }
 
@@ -101,7 +109,9 @@
 <main id="review" hidden>
   <div id="stage">
     <video id="video" loop playsinline></video>
-    <div id="poster"><div class="cell"></div></div>
+    <canvas id="picture" hidden></canvas>
+    <div id="poster" hidden><div class="cell"></div></div>
+    <div id="loading"><i></i><span role="status">Preparing preview</span></div>
     <div id="note" hidden><span role="status"></span><button></button></div>
     <div id="progress" aria-hidden="true" hidden><i></i></div>
   </div>
@@ -109,6 +119,7 @@
   <div id="controls">
     <div id="info"><strong></strong><span></span></div>
     <button id="speed" aria-label="Preview speed">1x<kbd>S</kbd></button>
+    <button id="lut">LUT off<kbd>L</kbd></button>
     <button id="sound" aria-label="Sound on"><svg viewBox="0 0 18 12" aria-hidden="true"><path d="M0 4h3l5-4v12l-5-4h-3z"/><path class="on" d="M10.5 3.5q2 2.5 0 5M13 1.5q4 4.5 0 9"/><path class="off" d="M11.5 3.5l5 5M16.5 3.5l-5 5"/></svg><kbd>M</kbd></button>
     <button id="ahead" aria-label="15% ahead"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 0l8 6-8 6zM8 0l8 6-8 6z"/></svg><kbd>E</kbd></button>
     <button id="back">Back<kbd>←</kbd></button>
@@ -129,6 +140,7 @@ let isShown = false, updating = false; // Whether the timeline is read and nothi
 const lastPlaces = new Map(); // Timeline -> its clips, the current one and the view when the page last had clips. An edit may remove that one.
 let secondsToRead = 6, switchTimer;
 let soundOn = true, previewSpeed = 1, decisionCount = 0;
+let lutOn, lutSaved = Promise.resolve(); // Undefined until the first timeline is read, which brings the saved setting.
 const stripCache = new Map(); // By the key of the clip
 
 // Sends an event to the Mac app, which handles it in Page.swift. The terminal script has no app.
@@ -224,6 +236,13 @@ function tellPlace() {
   if (isShown) tellApp('place', { project: data.project_id, timeline: data.timeline, clip: data.clips[now]?.id ?? null, view, yes: count('yes'), no: count('no') });
 }
 
+// What covers the video: "#loading", "#poster" with a still frame, or null once it plays. The still frame has the grade from
+// Resolve and the video does not, so it appears only for a clip that cannot play. Otherwise the colours would jump.
+function coverVideo(shown) {
+  for (const id of ['#loading', '#poster']) $(id).hidden = id !== shown;
+  $('#progress').hidden = shown !== null;
+}
+
 function note(text, button, onClick) {
   $('#note').hidden = !text;
   $('#note span').textContent = text || '';
@@ -243,6 +262,7 @@ const failures = {
     'Open the download page', () => tellApp('open', { page: 'raw player download' })],
 };
 function noteFailure(reason) {
+  coverVideo('#poster');
   const [line, button, onClick] = failures[reason];
   note(line, app && button, onClick);
 }
@@ -269,11 +289,11 @@ async function show(index) {
   refresh();
   showInfo();
   video.pause(); video.removeAttribute('src'); video.load();
-  $('#poster').hidden = false;
-  $('#progress').hidden = true;
+  $('#picture').hidden = true; // It still has the last clip.
+  coverVideo('#loading');
   blank($('#poster .cell'));
   [...$('#strip').children].forEach(blank);
-  note('Preparing preview');
+  note('');
 
   showStrip(clip, current).then(() => { if (current()) prepareNextStrip(); });
 
@@ -308,7 +328,7 @@ async function playWhenReady(clip, current, playErrors = 0) {
   while (current() && view === 'review') {
     let preview;
     try { preview = await askForPreviews(); }
-    catch (error) { if (current()) note(error.message); return; }
+    catch (error) { if (current()) { coverVideo('#poster'); note(error.message); } return; }
     if (!current()) return;
     const isOffline = preview.reason === 'offline';
     if (wasOffline && !isOffline) showStrip(clip, current); // The old frames may say "Media Offline".
@@ -320,9 +340,8 @@ async function playWhenReady(clip, current, playErrors = 0) {
     if (preview.state === 'ready') {
       $('#video').onerror = () => {
         if (!current()) return;
-        $('#poster').hidden = false;
-        $('#progress').hidden = true;
-        note('Preparing preview');
+        coverVideo('#loading');
+        note('');
         playWhenReady(clip, current, playErrors + 1);
       };
       return play(clip);
@@ -331,7 +350,7 @@ async function playWhenReady(clip, current, playErrors = 0) {
       noteFailure(preview.reason);
       if (preview.reason === 'other') return;
       failedAt = Date.now();
-    } else if (failedAt && Date.now() - failedAt > 2500) note('Preparing preview'); // A quick check leaves the line and its button in place.
+    } else if (failedAt && Date.now() - failedAt > 2500) { coverVideo('#loading'); note(''); } // A quick check leaves the line and its button in place.
     await new Promise(r => setTimeout(r, preview.state === 'failed' ? 1000 : 400));
   }
 }
@@ -359,7 +378,7 @@ async function play(clip) {
   video.src = '/preview.mp4?clip=' + keyOf(clip);
   setRate();
   video.muted = !soundOn;
-  video.onplaying = () => { $('#poster').hidden = true; $('#progress').hidden = false; };
+  video.onplaying = () => { drawLut(); coverVideo(null); };
   note(clip.speed < 0 ? 'Reversed clip, shown forwards' : '');
   try { await video.play(); }
   catch (error) {
@@ -574,6 +593,7 @@ async function load(timeline, report, clip, project, savedView) {
   }
   const isOtherProject = data && data.project_id !== answer.project_id;
   data = answer;
+  if (lutOn === undefined) showLut(data.settings.lut);
   isShown = true;
   readFailed = false;
   document.title = 'Rejectotron 3000: ' + data.project;
@@ -704,6 +724,92 @@ function changeSettings(sound, speed) {
   tellApp('settings', { sound, speed });
 }
 $('#sound').onclick = () => { changeSettings(!soundOn, previewSpeed); $('#video').muted = !soundOn; };
+// The LUT changes only how the video is shown. The previews on disk stay as the camera recorded them.
+function showLut(on) {
+  lutOn = on;
+  $('#lut').firstChild.data = on ? 'LUT on' : 'LUT off';
+  drawLut();
+}
+$('#lut').onclick = () => {
+  const lut = !lutOn;
+  showLut(lut);
+  // One after the other, so the last change is the one that stays.
+  lutSaved = lutSaved.then(() => api('/api/settings', { lut })).catch(error => tell('The LUT setting was not saved', [error.message]));
+};
+// Covers the video with a canvas that shows the same frame through the LUT. An SVG filter on the video would be simpler, but
+// WebKit ignores it for a video in a visible window.
+function drawLut() {
+  const video = $('#video'), canvas = $('#picture');
+  canvas.hidden = !lutOn || video.readyState < 2;
+  if (canvas.hidden) return;
+  if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+  if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+  paintThroughLut(video);
+}
+// A general curve from log to Rec. 709. It is exact for no camera. It starts from V-Log, and the shadows of flat clips that
+// are not log become too dark.
+const LUT_SHADER = `
+  precision highp float;
+  uniform sampler2D frame;
+  varying vec2 place;
+  // The player has stretched the 10-bit codes 64 to 940 to 0 to 1. The rest is Panasonic's V-Log formula.
+  float light(float shown) {
+    float v = (876.0 * shown + 64.0) / 1023.0;
+    float x = max(0.0, v < 0.181 ? (v - 0.125) / 5.6 : pow(10.0, (v - 0.598206) / 0.241514) - 0.00873);
+    return 0.18 * pow(x / 0.18, 1.15); // More contrast. 18% grey stays as bright as it is.
+  }
+  float rec709(float x) { return x < 0.018 ? 4.5 * x : 1.099 * pow(x, 0.45) - 0.099; }
+  // Highlights are brighter than Rec. 709 can show, so everything above the shoulder is pressed together up to white.
+  const float shoulder = 0.6;
+  float pressed(float y) { return 1.0 - exp((shoulder - y) / (1.0 - shoulder)); }
+  float curve(float shown) {
+    float y = rec709(light(shown));
+    return y <= shoulder ? y : shoulder + (1.0 - shoulder) * pressed(y) / pressed(rec709(light(1.0)));
+  }
+  void main() {
+    vec3 log = texture2D(frame, place).rgb;
+    vec3 color = vec3(curve(log.r), curve(log.g), curve(log.b));
+    gl_FragColor = vec4(mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, 1.5), 1.0); // More saturation.
+  }`;
+const gl = $('#picture').getContext('webgl');
+function prepareLut() {
+  const program = gl.createProgram();
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, 'attribute vec2 corner; varying vec2 place; void main() { place = corner; gl_Position = vec4(corner * 2.0 - 1.0, 0, 1); }'],
+    [gl.FRAGMENT_SHADER, LUT_SHADER],
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.bindAttribLocation(program, 0, 'corner');
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+}
+function paintThroughLut(picture) {
+  gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+// macOS can take the graphics chip away for a moment, such as after a crash of WebKit's own process for it.
+$('#picture').addEventListener('webglcontextlost', e => e.preventDefault());
+$('#picture').addEventListener('webglcontextrestored', () => { prepareLut(); drawLut(); });
+prepareLut();
+function followVideo() {
+  drawLut();
+  $('#video').requestVideoFrameCallback(followVideo);
+}
+followVideo();
+$('#video').onseeked = drawLut; // WebKit does not call followVideo after a jump in a paused video.
 // Goes to this second of the preview. A clip that plays starts again after its end.
 function jump(time) {
   const video = $('#video');
@@ -734,7 +840,7 @@ document.addEventListener('keyup', allowSound);
 document.addEventListener('keydown', e => {
   if (!isShown || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
   const key = e.key.toLowerCase();
-  const action = { q: '#no', w: '#yes', e: '#ahead', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
+  const action = { q: '#no', w: '#yes', e: '#ahead', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', l: '#lut', g: '#toggle', ' ': '#stage' }[key];
   if (!action || (view !== 'review' && key !== 'g')) return;
   e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
   if (!e.repeat || key.startsWith('arrow')) $(action).click();

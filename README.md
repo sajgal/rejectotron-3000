@@ -157,9 +157,18 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 | E | Jump ahead by 15% of the clip's length, or to its end if less is left |
 | M | Sound on or off |
 | S | Preview speed: 1x, 1.5x, 2x |
+| L | LUT on or off, for log footage |
 | G | Overview of all clips |
 
+## Log footage
+
+The LUT button shows log footage with normal contrast and colour. It is one general curve from log to Rec. 709. It starts from Panasonic V-Log, so other kinds of log look less exact. Clips that are not log get too much contrast, so turn it off for those.
+
+The LUT changes only the video on screen, while it plays. The previews, your footage and the timelines in Resolve stay as they are. The still frames come from Resolve with your grade and never get the LUT. The LUT is off at first. After that it stays as you left it, also after you quit.
+
 ## Clips that cannot play
+
+While a preview is being made, the video area shows a spinner.
 
 A clip without a preview stays in its place, with a still frame as the large picture. You can still pick, reject or skip it. One line gives the reason:
 
