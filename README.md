@@ -164,9 +164,11 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 
 The LUT button shows log footage with normal contrast and colour. It is one general curve from log to Rec. 709. It starts from Panasonic V-Log, so other kinds of log look less exact. Clips that are not log get too much contrast, so turn it off for those.
 
-The LUT changes only the video on screen, while it plays. The previews, your footage and the timelines in Resolve stay as they are. The still frames come from Resolve and never get the LUT, so the colours can change when a clip starts to play. The LUT is off at first. After that it stays as you left it, also after you quit.
+The LUT changes only the video on screen, while it plays. The previews, your footage and the timelines in Resolve stay as they are. The still frames come from Resolve with your grade and never get the LUT. The LUT is off at first. After that it stays as you left it, also after you quit.
 
 ## Clips that cannot play
+
+While a preview is being made, the video area shows a spinner.
 
 A clip without a preview stays in its place, with a still frame as the large picture. You can still pick, reject or skip it. One line gives the reason:
 

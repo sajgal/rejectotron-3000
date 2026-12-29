@@ -48,6 +48,13 @@
   #stage canvas { position: absolute; inset: 0; }
   #poster { position: absolute; inset: 0; display: grid; place-items: center; }
   #poster .cell { height: 100%; max-width: 100%; }
+  #loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: #000; color: var(--dim); }
+  /* Most previews are ready before their clip appears. The delay keeps the spinner from flashing up for those. */
+  #loading > * { animation: appear 0s .35s backwards; }
+  #loading i { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--text); border-radius: 50%;
+               animation: appear 0s .35s backwards, turn .9s linear infinite; }
+  @keyframes appear { from { visibility: hidden; } }
+  @keyframes turn { to { rotate: 1turn; } }
   #progress { position: absolute; inset: auto 0 0; height: 20px; cursor: pointer; touch-action: none; }
   #progress::before, #progress i { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #fff4; }
   #progress i { background: var(--focus); transform: scaleX(0); transform-origin: left; }
@@ -103,7 +110,8 @@
   <div id="stage">
     <video id="video" loop playsinline></video>
     <canvas id="picture" hidden></canvas>
-    <div id="poster"><div class="cell"></div></div>
+    <div id="poster" hidden><div class="cell"></div></div>
+    <div id="loading"><i></i><span role="status">Preparing preview</span></div>
     <div id="note" hidden><span role="status"></span><button></button></div>
     <div id="progress" aria-hidden="true" hidden><i></i></div>
   </div>
@@ -228,6 +236,13 @@ function tellPlace() {
   if (isShown) tellApp('place', { project: data.project_id, timeline: data.timeline, clip: data.clips[now]?.id ?? null, view, yes: count('yes'), no: count('no') });
 }
 
+// What covers the video: "#loading", "#poster" with a still frame, or null once it plays. The still frame has the grade from
+// Resolve and the video does not, so it appears only for a clip that cannot play. Otherwise the colours would jump.
+function coverVideo(shown) {
+  for (const id of ['#loading', '#poster']) $(id).hidden = id !== shown;
+  $('#progress').hidden = shown !== null;
+}
+
 function note(text, button, onClick) {
   $('#note').hidden = !text;
   $('#note span').textContent = text || '';
@@ -247,6 +262,7 @@ const failures = {
     'Open the download page', () => tellApp('open', { page: 'raw player download' })],
 };
 function noteFailure(reason) {
+  coverVideo('#poster');
   const [line, button, onClick] = failures[reason];
   note(line, app && button, onClick);
 }
@@ -274,11 +290,10 @@ async function show(index) {
   showInfo();
   video.pause(); video.removeAttribute('src'); video.load();
   $('#picture').hidden = true; // It still has the last clip.
-  $('#poster').hidden = false;
-  $('#progress').hidden = true;
+  coverVideo('#loading');
   blank($('#poster .cell'));
   [...$('#strip').children].forEach(blank);
-  note('Preparing preview');
+  note('');
 
   showStrip(clip, current).then(() => { if (current()) prepareNextStrip(); });
 
@@ -313,7 +328,7 @@ async function playWhenReady(clip, current, playErrors = 0) {
   while (current() && view === 'review') {
     let preview;
     try { preview = await askForPreviews(); }
-    catch (error) { if (current()) note(error.message); return; }
+    catch (error) { if (current()) { coverVideo('#poster'); note(error.message); } return; }
     if (!current()) return;
     const isOffline = preview.reason === 'offline';
     if (wasOffline && !isOffline) showStrip(clip, current); // The old frames may say "Media Offline".
@@ -325,9 +340,8 @@ async function playWhenReady(clip, current, playErrors = 0) {
     if (preview.state === 'ready') {
       $('#video').onerror = () => {
         if (!current()) return;
-        $('#poster').hidden = false;
-        $('#progress').hidden = true;
-        note('Preparing preview');
+        coverVideo('#loading');
+        note('');
         playWhenReady(clip, current, playErrors + 1);
       };
       return play(clip);
@@ -336,7 +350,7 @@ async function playWhenReady(clip, current, playErrors = 0) {
       noteFailure(preview.reason);
       if (preview.reason === 'other') return;
       failedAt = Date.now();
-    } else if (failedAt && Date.now() - failedAt > 2500) note('Preparing preview'); // A quick check leaves the line and its button in place.
+    } else if (failedAt && Date.now() - failedAt > 2500) { coverVideo('#loading'); note(''); } // A quick check leaves the line and its button in place.
     await new Promise(r => setTimeout(r, preview.state === 'failed' ? 1000 : 400));
   }
 }
@@ -364,7 +378,7 @@ async function play(clip) {
   video.src = '/preview.mp4?clip=' + keyOf(clip);
   setRate();
   video.muted = !soundOn;
-  video.onplaying = () => { drawLut(); $('#poster').hidden = true; $('#progress').hidden = false; };
+  video.onplaying = () => { drawLut(); coverVideo(null); };
   note(clip.speed < 0 ? 'Reversed clip, shown forwards' : '');
   try { await video.play(); }
   catch (error) {
