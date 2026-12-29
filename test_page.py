@@ -102,6 +102,7 @@ def create_clean_timeline(project, original, rejected, remember, forget):
 #   crash              end WebKit's process for the page
 #   return             the user comes back to the window
 #   opened             the addresses that the page asked the app to open. Nothing really opens here
+#   size WIDTH HEIGHT  the user changes the size of the window
 #   js SCRIPT          run the script in the page and answer with what it returns
 DRIVER = """
 import AppKit
@@ -211,6 +212,10 @@ func answer(_ value: Any) {
         case "opened": answer(opened)
         case "reload": await untilStarted { _ = page.web.reload() }; answer(true)
         case "crash": await untilStarted { kill(page.web.value(forKey: "_webProcessIdentifier") as! pid_t, SIGKILL) }; answer(true)
+        case "size":
+            let size = part[1].split(separator: " ").map { Double($0)! }
+            window.setContentSize(NSSize(width: size[0], height: size[1]))
+            answer(true)
         case "js":
             do { answer(try await page.web.callAsyncJavaScript(part[1], arguments: [:], in: nil, contentWorld: .page) ?? NSNull()) }
             catch { answer("ERROR \\\\(error)") }
@@ -1086,6 +1091,23 @@ class PageTest(test_server.ServerTest):
         self.assertFalse(self.press("q", "KeyQ", "metaKey"))
         self.assertFalse(self.press("w", "KeyW", "metaKey"))
         self.assertEqual((self.look()["clip"], self.decisions()), ("a", {}))
+
+    def test_buttons_fit_in_the_smallest_window(self):
+        smallest = re.search(r"contentMinSize = NSSize\(width: (\d+), height: (\d+)\)", (ROOT / "mac/app/AppDelegate.swift").read_text())
+        self.show_clip("one", 0)
+        self.tell("size %s %s" % smallest.groups())
+        self.wait_until(lambda: self.js("return innerWidth") == int(smallest[1]), "The page does not have the new width")
+        self.js("useSettings(false, 1.5); $('#info strong').textContent = 'A long name of a clip.mov'.repeat(4)")  # The longest texts.
+        # How far the middle of each label is from the middle of its key. If the text wraps, the key is on the last line.
+        distances = self.js("""
+            const middle = box => (box.top + box.bottom) / 2, range = document.createRange();
+            return Object.fromEntries([...$('#controls').querySelectorAll('button')].map(button => {
+                range.selectNode(button.firstChild);
+                return [button.id, Math.abs(middle(range.getBoundingClientRect()) - middle(button.querySelector('kbd').getBoundingClientRect()))];
+            }))""".replace("\n", " "))
+        self.assertEqual([name for name, distance in distances.items() if distance > 5], [], distances)
+        self.assertLessEqual(self.js("return $('#skip').getBoundingClientRect().right"), int(smallest[1]))
+        self.assertGreater(self.js("return $('#info').getBoundingClientRect().width"), 120, "The name of the clip has too little room")
 
     def test_reject_is_left_of_pick_and_both_show_their_keys(self):
         self.show_clip("one", 0)
