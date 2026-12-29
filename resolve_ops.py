@@ -451,6 +451,13 @@ def has_unfinished_name(timeline):
     return bool(re.search(r" \(unfinished( \d+)?\)$", timeline.GetName()))
 
 
+def find_by_name(project, name):
+    """The timeline with this name, or None. Resolve never has two with the same name in a project."""
+    # Both can be None in the middle of a change of the project.
+    listed = [project.GetTimelineByIndex(i) for i in range(1, (project.GetTimelineCount() or 0) + 1)]
+    return next((t for t in listed if t and t.GetName() == name), None)
+
+
 def delete_unfinished(project, timeline, original_id):
     """Delete it. If it is open, open its original first, because Resolve would open any other timeline."""
     current = project.GetCurrentTimeline()
@@ -466,11 +473,13 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
     """Duplicate the original and delete the rejected clips and everything that is not judged.
 
     No clip is re-created this way, so grades, effects, speed and audio stay exact. The original is only read.
-    Calls remember with the ID of the new timeline once it exists, and forget once it is finished or deleted.
+    Calls remember with the name of the new timeline before Resolve makes it, and with the name and its ID once it exists. Resolve
+    finishes the duplicate even if Python stops meanwhile, and Python can then find it only by its name. Calls forget with both once the timeline
+    is finished or deleted, or if there is none.
     Returns the ID and name of the new timeline, and a dict of original clip id -> new clip id.
     """
     user_timeline = project.GetCurrentTimeline()
-    clean = clean_id = None
+    clean = clean_id = temporary_name = None
     try:
         before = fingerprints(project, original)
         kept = [clip_id for clip_id in before if clip_id not in rejected_ids]
@@ -480,11 +489,14 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
             raise ResolveError("Every clip is rejected, so the new timeline would be empty.")
 
         final_name = next_version_name(project, original.GetName())
-        clean = original.DuplicateTimeline(unfinished_name(project, final_name))
+        temporary_name = unfinished_name(project, final_name)
+        remember(temporary_name)
+        clean = original.DuplicateTimeline(temporary_name)
         if not clean:
+            forget(temporary_name, None)
             raise ResolveError("Resolve could not duplicate the timeline.")
         clean_id = clean.GetUniqueId()
-        remember(clean_id)
+        remember(temporary_name, clean_id)
         # Resolve deletes only from the timeline that is open, and not from locked tracks.
         open_timeline(project, clean)
         for kind in ("video", "audio", "subtitle"):
@@ -522,10 +534,10 @@ def create_clean_timeline(project, original, rejected_ids, remember, forget):
                 raise ClosedDuringCreation() from error
             raise
         if deleted:
-            forget(clean_id)
+            forget(temporary_name, clean_id)
         elif clean:
             raise ResolveError("The clean timeline was not finished, and Resolve could not delete it.") from error
         raise
     # Outside of the try, because an error here must not delete a finished timeline.
-    forget(clean_id)
+    forget(temporary_name, clean_id)
     return clean_id, final_name, {old: copy_ids[old] for old in kept}

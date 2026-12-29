@@ -61,10 +61,11 @@ def other_items_count(everything, judged, each):
 
 def create_clean_timeline(project, original, rejected, remember, forget):
     import pathlib, time
-    remember("clean-1")
+    remember("Cut v1 (unfinished)")
+    remember("Cut v1 (unfinished)", "clean-1")
     (pathlib.Path(__file__).parent.parent / "started").touch()
     time.sleep(1)
-    forget("clean-1")
+    forget("Cut v1 (unfinished)", "clean-1")
     return "clean-1", "Cut v1", {"c1": "n1"}
 """
 
@@ -645,8 +646,8 @@ class ResolveStateTest(ServerTest):
         self.assertEqual(self.ask("/api/session?timeline=gone", Cookie=self.cookie)[0], 404)
 
 
-class TimelineEditTest(ServerTest):
-    """What Python answers about a timeline that is edited in Resolve."""
+class EditedTimelineTest(ServerTest):
+    """Each test has the timeline of EDITED_TIMELINE."""
 
     cookie = "secret=" + SECRET
     A, B, C = [1000, 1048, 0, 48, 100], [1048, 1072, 60, 84, 100], [1072, 1120, 20, 68, 100]
@@ -685,6 +686,10 @@ class TimelineEditTest(ServerTest):
     def decide(self, clip, value):
         body = {"timeline": "timeline-1", "clip": clip, "value": value}
         self.assertEqual(self.ask("/api/decision", body, Cookie=self.cookie, X_Select_Tool="1")[0], 200)
+
+
+class TimelineEditTest(EditedTimelineTest):
+    """What Python answers about a timeline that is edited in Resolve."""
 
     def test_check_names_the_same_list_until_a_clip_changes(self):
         shown = self.get("/api/session")["list_id"]
@@ -1336,6 +1341,151 @@ class ResolveCheckTest(unittest.TestCase):
 
     def test_restart_between_two_checks_is_not_a_gap(self):
         self.check((0, self.ready, self.READY), (2, {"process": 8, "age": 1, **self.refused}, self.STARTING))
+
+
+# It adds to EDITED_TIMELINE. Resolve duplicates a timeline until the test ends Python or the file "end" says how it
+# ends: "none" if Resolve refuses, or "quit" if it quits meanwhile. The file "duplicating" has the name that the new one will get. names.json
+# has the names of the timelines with another name than "Cut".
+DUPLICATED_TIMELINE = EDITED_TIMELINE + """
+resolve_ops.fingerprints = lambda project, timeline: dict.fromkeys(items())
+
+def names():
+    path = FOLDER / "names.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+def duplicate_timeline(timeline, name):
+    (FOLDER / "duplicating.new").write_text(name)
+    (FOLDER / "duplicating.new").replace(FOLDER / "duplicating")
+    while not (FOLDER / "end").exists():
+        time.sleep(0.01)
+    return None if (FOLDER / "end").read_text() == "none" else None()
+
+def delete_timelines(pool, deleted):
+    left = [i for i in timelines()["found"] if i not in [t.id for t in deleted]]
+    (FOLDER / "timelines.json").write_text(json.dumps({"found": left, "listed": left}))
+    return True
+
+Timeline.GetName = lambda self: names().get(self.id, "Cut")
+Timeline.DuplicateTimeline = duplicate_timeline
+MediaPool.DeleteTimelines = delete_timelines
+Project.SetCurrentTimeline = lambda self, timeline: True if not (FOLDER / "end").exists() or (FOLDER / "end").read_text() == "none" else None()
+"""
+
+
+class CutDuplicationTest(EditedTimelineTest):
+    """A creation that ends while Resolve still duplicates the timeline, so nobody has heard the ID of the new one."""
+
+    LEFT = {"id": "clean-2", "name": "Cut v1 (unfinished)"}
+
+    def setUp(self):
+        super().setUp()
+        (self.code / "DaVinciResolveScript.py").write_text(DUPLICATED_TIMELINE)
+        self.process = self.ready_app()
+        self.decide("b", "no")
+
+    def start_duplication(self):
+        shown = self.get("/api/session")
+        body = json.dumps({key: shown[key] for key in ("timeline", "clips", "others")})
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("POST", "/api/create", body, {"Host": "localhost:%d" % self.port, "Cookie": self.cookie, "X-Select-Tool": "1"})
+        self.wait_until((self.folder / "duplicating").exists, "Resolve was not asked for a duplicate")
+        self.assertEqual((self.folder / "duplicating").read_text(), self.LEFT["name"])
+        return connection
+
+    def stop_python_during_duplication(self):
+        self.start_duplication()
+        self.process.kill()
+        self.process.wait()
+
+    def finish_duplication(self):
+        """Resolve makes the new timeline, although Python is gone, and opens it."""
+        self.write_at_once("names.json", {"clean-2": self.LEFT["name"]})
+        self.have_timelines("clean-2", "timeline-1")
+
+    def unfinished(self):
+        answer = self.get("/api/unfinished?project=project-1")
+        return answer["unfinished"], answer["look_again"]
+
+    def answer(self, answer):
+        return self.ask("/api/unfinished", {"timeline": "clean-2", "answer": answer}, Cookie=self.cookie, X_Select_Tool="1")
+
+    def test_app_asks_about_a_timeline_that_was_made_before_python_started_again(self):
+        for answer, left in (("delete", ["timeline-1"]), ("keep", ["clean-2", "timeline-1"])):
+            with self.subTest(answer):
+                self.have_timelines("timeline-1")
+                (self.folder / "duplicating").unlink(missing_ok=True)
+                self.process = self.ready_app()
+                self.stop_python_during_duplication()
+                self.finish_duplication()
+                self.ready_app()
+                shown = self.get("/api/session?timeline=timeline-1")
+                self.assertEqual((shown["unfinished"], shown["look_again"]), ([self.LEFT], False))
+                self.assertEqual(self.answer(answer)[0], 200)
+                self.assertEqual(self.unfinished(), ([], False))
+                self.assertEqual(json.loads((self.folder / "timelines.json").read_text())["found"], left)
+
+    def test_timeline_that_resolve_makes_later_is_found_by_the_next_look(self):
+        self.stop_python_during_duplication()
+        self.ready_app()
+        shown = self.get("/api/session")
+        self.assertEqual((shown["unfinished"], shown["look_again"]), ([], True))
+        self.assertEqual(self.unfinished(), ([], True))
+        self.finish_duplication()
+        self.assertEqual(self.unfinished(), ([self.LEFT], False))
+        self.assertEqual(self.unfinished(), ([self.LEFT], False))  # Until the user answers.
+
+    def test_name_is_forgotten_if_there_is_no_such_timeline_after_ten_minutes(self):
+        self.stop_python_during_duplication()
+        path = self.data / "unfinished timelines.json"
+        [(key, entry)] = json.loads(path.read_text()).items()
+        self.assertAlmostEqual(entry["since"], time.time(), delta=60)
+        self.ready_app()
+        for minutes, look_again in ((9, True), (11, False)):
+            path.write_text(json.dumps({key: {**entry, "since": time.time() - 60 * minutes}}))
+            self.assertEqual(self.unfinished(), ([], look_again))
+        self.finish_duplication()  # A timeline that gets this name now is another one.
+        self.assertEqual(self.unfinished(), ([], False))
+
+    def test_timeline_without_an_id_is_looked_for_again(self):
+        """After a switch of the project, the old objects answer None to everything."""
+        self.stop_python_during_duplication()
+        with (self.code / "resolve_ops.py").open("a") as code:
+            code.write("\nreal_find = find_by_name\ndef find_by_name(project, name):\n    found = real_find(project, name)\n"
+                       "    if found and (sys.modules['DaVinciResolveScript'].FOLDER / 'switch').exists():\n        found.id = None\n    return found\n")
+        self.finish_duplication()
+        (self.folder / "switch").touch()
+        self.ready_app()
+        self.assertEqual(self.unfinished(), ([], True))
+        (self.folder / "switch").unlink()
+        self.assertEqual(self.unfinished(), ([self.LEFT], False))
+
+    def test_timeline_with_the_same_name_in_another_project_is_not_asked_about(self):
+        self.stop_python_during_duplication()
+        self.finish_duplication()
+        self.open_projects("project-2")
+        self.ready_app()
+        shown = self.get("/api/session")
+        self.assertEqual((shown["unfinished"], shown["look_again"]), ([], False))
+        self.assertEqual(self.ask("/api/unfinished?project=project-1", Cookie=self.cookie)[0], 404)
+        self.assertEqual(self.answer("delete")[0], 409)
+
+    def test_timeline_is_asked_about_if_resolve_quit_while_it_made_it(self):
+        connection = self.start_duplication()
+        (self.folder / "end").write_text("quit")
+        response = connection.getresponse()
+        self.assertEqual(response.status, 409)
+        self.assertIn(b"Resolve closed before the clean timeline was finished", response.read())
+        self.finish_duplication()
+        self.assertEqual(self.unfinished(), ([self.LEFT], False))
+
+    def test_nothing_is_left_to_ask_about_if_resolve_refuses_to_duplicate(self):
+        connection = self.start_duplication()
+        (self.folder / "end").write_text("none")
+        response = connection.getresponse()
+        self.assertEqual(response.status, 409)
+        self.assertIn(b"could not duplicate", response.read())
+        self.assertEqual(self.unfinished(), ([], False))
 
 
 class RequiredFunctionsTest(unittest.TestCase):
