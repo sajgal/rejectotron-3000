@@ -504,7 +504,17 @@ class PageTest(test_server.ServerTest):
 
     def controls(self):
         """The labels of the buttons for sound, preview speed and the overview, and whether the overview is open."""
-        return self.js("return [...['#sound', '#speed', '#toggle'].map(id => $(id).firstChild.data), !$('#grid').hidden]")
+        return self.js("return [$('#sound').ariaLabel, ...['#speed', '#toggle'].map(id => $(id).firstChild.data), !$('#grid').hidden]")
+
+    def test_sound_button_shows_a_symbol_for_each_state(self):
+        self.show_clip("one", 0)
+        shown = lambda: self.js("return [$('#sound').ariaLabel, ...['on', 'off'].map(c => getComputedStyle($('#sound .' + c)).display !== 'none')]")
+        self.assertEqual(shown(), ["Sound on", True, False])
+        self.js("useSettings(false, 1)")
+        self.assertEqual(shown(), ["Sound off", False, True])
+        for state in (["Sound on", True, False], ["Sound off", False, True]):
+            self.press("m", "KeyM")
+            self.assertEqual(shown(), state)
 
     def test_sound_speed_and_overview_stay_after_a_restart(self):
         self.show_clip_by_app("one", 0)
@@ -1504,6 +1514,57 @@ class PageTest(test_server.ServerTest):
         self.show_clip("one", 1)
         self.js("$('#skip').click()")
         self.wait_for_clip("c")
+
+    def pretend_length(self, seconds):
+        """The film of the tests is short, so the page sees a paused video of this length, which starts at 0."""
+        self.js("let time = 0; const video = $('#video'); video.pause();"
+                "Object.defineProperty(video, 'duration', { configurable: true, value: %s });"
+                "Object.defineProperty(video, 'currentTime', { configurable: true, get: () => time, set: value => { time = value; } })" % seconds)
+
+    def video_time(self):
+        return self.js("return $('#video').currentTime")
+
+    def test_e_and_its_button_jump_15_percent_ahead_but_not_past_the_end(self):
+        self.show_clip("one", 0)
+        self.pretend_length(20)
+        self.assertEqual(self.js("return [$('#ahead').ariaLabel, $('#ahead').textContent]"), ["15% ahead", "E"])
+        self.assertTrue(self.press("e", "KeyE"))
+        self.assertAlmostEqual(self.video_time(), 3)
+        self.js("$('#ahead').click()")
+        self.assertAlmostEqual(self.video_time(), 6)
+        self.assertTrue(self.press("e", "KeyE", "repeat"))
+        self.assertAlmostEqual(self.video_time(), 6)
+        for time in (9, 12, 15, 18, 20 * 0.999):
+            self.press("E", "KeyE")
+            self.assertAlmostEqual(self.video_time(), time)
+        self.assertEqual((self.look()["clip"], self.decisions()), ("a", {}))
+
+    def test_e_jumps_further_in_a_longer_clip(self):
+        for length, seconds in ((4, 0.6), (140, 21)):
+            with self.subTest(length):
+                self.show_clip("one", 0)
+                self.pretend_length(length)
+                self.press("e", "KeyE")
+                self.assertAlmostEqual(self.video_time(), seconds)
+
+    def test_e_keeps_a_paused_clip_paused_and_a_playing_one_playing(self):
+        shutil.copy(self.real_film, self.film)
+        self.show_clip("one", 0)
+        self.wait_until_it_plays()
+        self.press("e", "KeyE")
+        self.assertFalse(self.js("return $('#video').paused"))
+        self.js("$('#video').pause(); $('#video').currentTime = 0")
+        self.press("e", "KeyE")
+        self.assertTrue(self.js("return $('#video').paused"))
+        self.assertAlmostEqual(self.video_time(), self.js("return $('#video').duration") * 0.15, places=2)
+
+    def test_e_does_nothing_without_a_preview_or_in_the_overview(self):
+        self.show_clip("one", 1)
+        self.wait_for_note(CANNOT_PLAY)
+        self.press("e", "KeyE")
+        self.assertEqual((self.look()["clip"], self.video_time(), self.note()), ("b", 0, [CANNOT_PLAY]))
+        self.js("setView('grid')")
+        self.assertFalse(self.press("e", "KeyE"))
 
     def test_missing_file_plays_once_it_is_back(self):
         self.show_clip("one", 0)
