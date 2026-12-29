@@ -154,6 +154,7 @@ If the timeline has a newer version, Rejectotron 3000 warns you when you open it
 | Q / W | Reject / pick, then the next clip. The same key again clears the answer. |
 | ← / → | Back / skip |
 | Space | Pause or play |
+| E | Jump ahead by 15% of the clip's length, or to its end if less is left |
 | M | Sound on or off |
 | S | Preview speed: 1x, 1.5x, 2x |
 | G | Overview of all clips |

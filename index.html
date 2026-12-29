@@ -60,7 +60,12 @@
   #info { margin-right: auto; min-width: 0; }
   #info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   #info span { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #controls button { white-space: nowrap; }
+  #controls svg { height: 12px; fill: currentColor; vertical-align: -1px; }
+  #sound .on, #sound .off { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+  #sound[aria-label="Sound on"] .off, #sound[aria-label="Sound off"] .on { display: none; }
   #controls .big { font-size: 16px; font-weight: 600; padding: 10px 26px; }
+  @media (max-width: 1000px) { #controls { gap: 6px; } #controls button { padding-inline: 8px; } #controls .big { padding-inline: 14px; } }
   #yes { border-color: var(--green); color: var(--green); } #no { border-color: var(--red); color: var(--red-text); }
   #yes.on { background: var(--green); color: #0c1a10; } #no.on { background: var(--red); color: #fff; }
 
@@ -104,7 +109,8 @@
   <div id="controls">
     <div id="info"><strong></strong><span></span></div>
     <button id="speed" aria-label="Preview speed">1x<kbd>S</kbd></button>
-    <button id="sound">Sound on<kbd>M</kbd></button>
+    <button id="sound" aria-label="Sound on"><svg viewBox="0 0 18 12" aria-hidden="true"><path d="M0 4h3l5-4v12l-5-4h-3z"/><path class="on" d="M10.5 3.5q2 2.5 0 5M13 1.5q4 4.5 0 9"/><path class="off" d="M11.5 3.5l5 5M16.5 3.5l-5 5"/></svg><kbd>M</kbd></button>
+    <button id="ahead" aria-label="15% ahead"><svg viewBox="0 0 16 12" aria-hidden="true"><path d="M0 0l8 6-8 6zM8 0l8 6-8 6z"/></svg><kbd>E</kbd></button>
     <button id="back">Back<kbd>←</kbd></button>
     <button id="no" class="big">Reject<kbd>Q</kbd></button>
     <button id="yes" class="big">Pick<kbd>W</kbd></button>
@@ -690,7 +696,7 @@ $('#skip').onclick = () => show(now + 1);
 function useSettings(sound, speed) {
   soundOn = sound;
   previewSpeed = speed;
-  $('#sound').firstChild.data = soundOn ? 'Sound on' : 'Sound off';
+  $('#sound').ariaLabel = soundOn ? 'Sound on' : 'Sound off'; // The style picks the symbol by this name.
   $('#speed').firstChild.data = previewSpeed + 'x';
 }
 function changeSettings(sound, speed) {
@@ -698,10 +704,16 @@ function changeSettings(sound, speed) {
   tellApp('settings', { sound, speed });
 }
 $('#sound').onclick = () => { changeSettings(!soundOn, previewSpeed); $('#video').muted = !soundOn; };
+// Goes to this second of the preview. A clip that plays starts again after its end.
+function jump(time) {
+  const video = $('#video');
+  if (video.duration) video.currentTime = Math.min(0.999 * video.duration, Math.max(0, time));
+}
+$('#ahead').onclick = () => jump($('#video').currentTime + 0.15 * $('#video').duration);
 // Click or drag on the progress bar to jump. The click must not also pause the video.
 const seek = e => {
-  const video = $('#video'), box = $('#progress').getBoundingClientRect();
-  if (video.duration) video.currentTime = Math.min(0.999, Math.max(0, (e.clientX - box.left) / box.width)) * video.duration;
+  const box = $('#progress').getBoundingClientRect();
+  jump((e.clientX - box.left) / box.width * $('#video').duration);
 };
 $('#progress').onpointerdown = e => { e.currentTarget.setPointerCapture(e.pointerId); seek(e); };
 $('#progress').onpointermove = e => { if (e.buttons) seek(e); };
@@ -722,7 +734,7 @@ document.addEventListener('keyup', allowSound);
 document.addEventListener('keydown', e => {
   if (!isShown || !data.clips.length || busy || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
   const key = e.key.toLowerCase();
-  const action = { q: '#no', w: '#yes', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
+  const action = { q: '#no', w: '#yes', e: '#ahead', arrowleft: '#back', arrowright: '#skip', m: '#sound', s: '#speed', g: '#toggle', ' ': '#stage' }[key];
   if (!action || (view !== 'review' && key !== 'g')) return;
   e.preventDefault(); // Also for a held key, because macOS plays an alert sound for a key that a window does not use.
   if (!e.repeat || key.startsWith('arrow')) $(action).click();
