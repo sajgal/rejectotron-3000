@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs every test that needs no Resolve before a push, and stops the push if one fails.
+# Turn it on once in each clone: git config core.hooksPath .githooks
+
+while read -r _ commit _; do
+  case $commit in *[!0]*) has_commits=yes ;; esac # Only zeros: the push deletes a branch.
+done
+[ "$has_commits" ] || exit 0
+
+# Git tells a hook where the repository is. test_build.py makes a repository of its own, and its commands must not reach this one.
+unset $(git rev-parse --local-env-vars)
+exec python3 test_all.py

@@ -6,7 +6,7 @@ The repository is public. Everything you push, and every release, is readable at
 
 1. Set the version in three places: `CFBundleShortVersionString` and `CFBundleVersion` in `mac/Info.plist`, and the download button in `website/index.html`. `test_website.py` and `test_build.py` check it.
 2. Run `python3 test_all.py`, and `python3 test_resolve.py` when Resolve is free.
-3. Commit everything and bring it to `main` on GitHub.
+3. Commit everything on a branch, open a pull request, and wait until it is merged. Then update your `main` and build from it.
 
 ## Build
 

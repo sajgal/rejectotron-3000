@@ -18,6 +18,14 @@
 
 `python3 test_private.py` checks that no file that git publishes has a path of a Mac, a drive name or an email address. It allows the placeholders `DRIVE` and `example.com`. It does not look at pictures, issues or names. It does not need Resolve.
 
+## Before a push
+
+`.githooks/pre-push` runs `test_all.py` and stops the push if a test fails. It tests the files as they are in the folder, also changes that are not committed. A push that only deletes branches runs no tests. Turn the hook on once in each clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ## After a Resolve update
 
 With Resolve open, run:
