@@ -67,6 +67,7 @@ This was tested with a creation from 500 clips.
 
 - `DuplicateTimeline` gives `None` and `SetName` gives `False` if another timeline has that name. `SetName` keeps the ID.
 - `DuplicateTimeline` opens the new timeline.
+- If Python is killed during `DuplicateTimeline`, Resolve still finishes the new timeline. Its ID is lost with that Python, but another process can find the timeline by its name. With 500 clips, a new Python found it within 3 seconds.
 - `DeleteTimelines` can delete the open timeline. Resolve then opens another one, not always the one that was open before.
 - Edit > Undo brings a deleted timeline back with its ID, also after `DeleteTimelines`. If no other timeline was open, Resolve opened it again.
 - `DeleteClips` with only the video item leaves its linked audio on the timeline.
